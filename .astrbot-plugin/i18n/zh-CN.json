@@ -1,0 +1,16 @@
+{
+  "metadata": {
+    "display_name": "表情包黑名单",
+    "desc": "认图 + 认字两路拦违规图，另带整套群管指令"
+  },
+  "views": {
+    "panel": {
+      "title": "表情包黑名单管理"
+    }
+  },
+  "pages": {
+    "panel": {
+      "title": "表情包黑名单管理"
+    }
+  }
+}

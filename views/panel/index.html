@@ -1,0 +1,750 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>表情包黑名单</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel-2: #1d2129;
+    --line: #2a2f3a;
+    --text: #e6e8ee;
+    --muted: #8b93a7;
+    --accent: #4c8dff;
+    --danger: #ff5c5c;
+    --ok: #35c46a;
+    --warn: #f0a53e;
+    --radius: 10px;
+  }
+  html[data-theme="light"] {
+    --bg: #f5f6f8;
+    --panel: #ffffff;
+    --panel-2: #f0f2f5;
+    --line: #e2e5ea;
+    --text: #1c2027;
+    --muted: #6b7280;
+    --accent: #2f6fed;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.6 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  }
+  h1 { font-size: 17px; margin: 0 0 2px; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .spacer { flex: 1; }
+  .backfill {
+    border: 1px solid var(--line); background: var(--panel);
+    border-radius: var(--radius); padding: 12px; margin-bottom: 12px;
+  }
+  .backfill.hide { display: none; }
+
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin: 14px 0; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
+  .stat b { display: block; font-size: 20px; line-height: 1.3; }
+  .stat span { color: var(--muted); font-size: 12px; }
+
+  .tabs { display: flex; gap: 6px; margin: 6px 0 12px; border-bottom: 1px solid var(--line); }
+  .tab {
+    padding: 8px 14px; cursor: pointer; border: none; background: none; color: var(--muted);
+    font-size: 14px; border-bottom: 2px solid transparent; font-family: inherit;
+  }
+  .tab.on { color: var(--text); border-bottom-color: var(--accent); }
+  .tab .badge {
+    display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px;
+    background: var(--danger); color: #fff; border-radius: 9px; font-size: 11px; line-height: 18px;
+  }
+  .tab .badge:empty { display: none; }
+
+  button {
+    font-family: inherit; font-size: 13px; cursor: pointer;
+    background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px;
+  }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--danger); border-color: var(--danger); }
+  button.ghost { background: none; }
+  input, select, textarea {
+    font-family: inherit; font-size: 13px; color: var(--text);
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 10px; outline: none;
+  }
+  input:focus, select:focus { border-color: var(--accent); }
+
+  .list { display: flex; flex-direction: column; gap: 8px; }
+  .card {
+    display: flex; gap: 12px; padding: 10px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  }
+  .card.pending { border-left: 3px solid var(--warn); }
+  .thumb {
+    width: 72px; height: 72px; flex: 0 0 72px; border-radius: 8px;
+    background: var(--panel-2); overflow: hidden; display: flex;
+    align-items: center; justify-content: center; color: var(--muted); font-size: 11px;
+  }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; }
+  .body { flex: 1; min-width: 0; }
+  .title { font-weight: 600; word-break: break-all; }
+  .meta { color: var(--muted); font-size: 12px; margin-top: 3px; word-break: break-all; }
+  .meta code { background: var(--panel-2); padding: 1px 5px; border-radius: 4px; }
+  .tag {
+    display: inline-block; padding: 0 7px; margin-right: 6px; border-radius: 20px;
+    font-size: 11px; line-height: 18px; vertical-align: 1px;
+  }
+  .tag.all { background: rgba(76,141,255,.16); color: var(--accent); }
+  .tag.grp { background: rgba(53,196,106,.16); color: var(--ok); }
+  .tag.ocr { background: rgba(240,165,62,.16); color: var(--warn); }
+  .tag.hash { background: rgba(139,147,167,.18); color: var(--muted); }
+  .acts { display: flex; flex-direction: column; gap: 6px; justify-content: center; }
+
+  .empty { padding: 40px; text-align: center; color: var(--muted); }
+  .pager { display: flex; gap: 8px; align-items: center; justify-content: center; margin-top: 14px; color: var(--muted); font-size: 12px; }
+
+  .upload { background: var(--panel); border: 1px dashed var(--line); border-radius: var(--radius); padding: 16px; margin-bottom: 12px; }
+  .upload .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .drop {
+    border: 1px dashed var(--line); border-radius: 8px; padding: 20px; text-align: center;
+    color: var(--muted); cursor: pointer; margin-bottom: 10px;
+  }
+  .drop.over { border-color: var(--accent); color: var(--accent); }
+  .preview { max-width: 100%; max-height: 120px; border-radius: 8px; }
+
+  .lightbox {
+    position: fixed; inset: 0; z-index: 60;
+    background: rgba(0, 0, 0, .82);
+    display: flex; align-items: center; justify-content: center;
+    cursor: zoom-out;
+  }
+  .lightbox.hide { display: none; }
+  .lightbox img {
+    max-width: 82vw; max-height: 82vh;
+    border-radius: 8px; background: #fff;
+    box-shadow: 0 16px 60px rgba(0, 0, 0, .5);
+  }
+  .modal {
+    position: fixed; inset: 0; z-index: 50;
+    background: rgba(0, 0, 0, .45);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .modal.hide { display: none; }
+  .modal-box {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 12px; padding: 18px 20px; max-width: 420px; width: calc(100% - 48px);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, .25);
+  }
+  .modal-text { font-size: 14px; line-height: 1.7; margin-bottom: 16px; }
+  .modal-acts { display: flex; gap: 10px; justify-content: flex-end; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%);
+    background: var(--panel-2); border: 1px solid var(--line); color: var(--text);
+    padding: 9px 16px; border-radius: 22px; font-size: 13px; opacity: 0;
+    transition: opacity .2s, transform .2s; pointer-events: none; z-index: 99;
+    box-shadow: 0 6px 24px rgba(0,0,0,.28);
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(-4px); }
+  .toast.err { border-color: var(--danger); color: var(--danger); }
+  .hide { display: none !important; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <div>
+      <h1>表情包黑名单</h1>
+      <div class="sub" id="sub">加载中…</div>
+    </div>
+    <div class="spacer"></div>
+    <button id="refresh" class="ghost">刷新</button>
+  </div>
+
+  <div class="stats" id="stats"></div>
+
+  <div class="tabs">
+    <button class="tab on" data-tab="list">黑名单 <span class="badge" id="b-list"></span></button>
+    <button class="tab" data-tab="review">待审 <span class="badge" id="b-review"></span></button>
+    <button class="tab" data-tab="add">手动拉黑</button>
+    <button class="tab" data-tab="settings">设置</button>
+  </div>
+
+  <!-- ================= 黑名单 ================= -->
+  <section id="tab-list">
+    <div class="bar" style="margin-bottom:12px">
+      <input id="q" placeholder="搜备注 / ID / 群号" style="width:220px" />
+      <select id="scope">
+        <option value="all">全部范围</option>
+        <option value="global">仅全局</option>
+        <option value="group">仅群专属</option>
+      </select>
+      <select id="group-filter"><option value="">全部群</option></select>
+      <div class="spacer"></div>
+      <button class="ghost" id="backfill-open" title="老条目只存了指纹没存图，翻群历史把原图找回来">补缩略图</button>
+      <button class="danger" id="clear-list">清空当前筛选</button>
+    </div>
+    <div class="backfill hide" id="backfill">
+      <div class="row" style="margin-bottom:10px">
+        <input id="bf-group" list="bf-groups" placeholder="填群号，比如 1027893918"
+               style="width:220px" />
+        <datalist id="bf-groups"></datalist>
+        <label style="display:flex;gap:8px;align-items:center">
+          翻 <input type="number" id="bf-pages" min="1" max="50" value="5" style="width:70px" /> 页历史
+        </label>
+        <button class="primary" id="bf-start">开始找图</button>
+        <button class="ghost" id="bf-close">收起</button>
+      </div>
+      <div class="sub" id="bf-status">只在指定群的历史消息里找图，按指纹认回条目。找不到就是那图早被清掉了。</div>
+    </div>
+    <div class="list" id="list"></div>
+    <div class="pager">
+      <button id="prev">上一页</button>
+      <span id="pageinfo">-</span>
+      <button id="next">下一页</button>
+    </div>
+  </section>
+
+  <!-- ================= 待审 ================= -->
+  <section id="tab-review" class="hide">
+    <div class="bar" style="margin-bottom:12px">
+      <span class="sub" id="review-hint"></span>
+      <div class="spacer"></div>
+      <button class="danger ghost" id="clear-review">全部放行</button>
+    </div>
+    <div class="list" id="review"></div>
+  </section>
+
+  <!-- ================= 手动拉黑 ================= -->
+  <section id="tab-add" class="hide">
+    <div class="upload">
+      <div class="drop" id="drop">
+        <span id="drop-hint">点这里选图，或者把图片拖进来</span>
+        <input type="file" id="file" accept="image/*" class="hide" />
+      </div>
+      <div id="preview-wrap" class="hide" style="margin-bottom:10px">
+        <img id="preview" class="preview" alt="" />
+      </div>
+      <div class="row">
+        <select id="add-group" style="min-width:200px"><option value="">作用于所有群</option></select>
+        <input id="add-note" placeholder="备注（比如：引流二维码）" style="flex:1;min-width:180px" />
+        <button class="primary" id="add-submit" disabled>加入黑名单</button>
+      </div>
+    </div>
+    <div class="sub">加进去之后，任何人再发同一张图（压缩、转发、改大小都算）都会被撤回并按设置禁言。</div>
+  </section>
+
+  <!-- ================= 设置 ================= -->
+  <section id="tab-settings" class="hide">
+    <div class="upload">
+      <div class="row" style="margin-bottom:12px">
+        <label style="display:flex;gap:8px;align-items:center;min-width:220px">
+          <input type="checkbox" id="s-enabled" /> 启用插件
+        </label>
+        <label style="display:flex;gap:8px;align-items:center;min-width:220px">
+          <input type="checkbox" id="s-recall" /> 命中后撤回消息
+        </label>
+      </div>
+      <div class="row" style="margin-bottom:12px">
+        <label style="display:flex;gap:8px;align-items:center;min-width:220px">
+          <input type="checkbox" id="s-notify" /> 命中后在群里说一句
+        </label>
+        <label style="display:flex;gap:8px;align-items:center;min-width:220px">
+          <input type="checkbox" id="s-ocr" /> 启用 OCR 认字
+        </label>
+      </div>
+      <div class="row">
+        <label style="display:flex;gap:8px;align-items:center">
+          禁言时长（秒）<input type="number" id="s-mute" min="0" style="width:110px" />
+        </label>
+        <label style="display:flex;gap:8px;align-items:center" title="on = 命中先不处罚，记进待审队列等人审">
+          待审模式
+          <select id="s-review">
+            <option value="off">关闭（直接处罚）</option>
+            <option value="on">开启（先等审核）</option>
+          </select>
+        </label>
+        <div class="spacer"></div>
+        <button class="primary" id="s-save">保存</button>
+      </div>
+      <div class="sub" style="margin-top:10px">待审模式打开后，命中只入队不撤回不禁言，到「待审」页确认才真的动手。</div>
+    </div>
+  </section>
+
+  <div class="lightbox hide" id="lightbox">
+    <img id="lightbox-img" alt="">
+  </div>
+
+  <div class="modal hide" id="modal">
+    <div class="modal-box">
+      <div class="modal-text" id="modal-text"></div>
+      <div class="modal-acts">
+        <button class="ghost" id="modal-no">取消</button>
+        <button class="danger" id="modal-yes">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  // bridge 脚本由 AstrBot 追加在页面末尾，比这段脚本晚执行，
+  // 所以这里拿不到 window.AstrBotPluginView，必须等它出现。
+  var V = null;
+  var state = { tab: "list", page: 1, size: 20, pages: 1, groups: [], file: null };
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function fmtTime(ts) {
+    if (!ts) return "-";
+    var d = new Date(ts * 1000);
+    if (isNaN(d.getTime())) return "-";
+    function p(n) { return n < 10 ? "0" + n : "" + n; }
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) +
+      " " + p(d.getHours()) + ":" + p(d.getMinutes());
+  }
+  function dayAgo(ts) {
+    var days = Math.floor((Date.now() / 1000 - ts) / 86400);
+    if (days <= 0) return "今天";
+    if (days === 1) return "昨天";
+    if (days < 30) return days + " 天前";
+    return Math.floor(days / 30) + " 个月前";
+  }
+
+  var toastTimer = null;
+  function toast(msg, isErr) {
+    var el = $("toast");
+    el.textContent = msg;
+    el.className = "toast show" + (isErr ? " err" : "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.className = "toast"; }, 2600);
+  }
+  function fail(e) { toast((e && e.message) || "操作失败", true); }
+
+  // iframe 的 sandbox 是 allow-scripts allow-forms allow-downloads，没有
+  // allow-modals，原生 confirm() 会被直接拒绝并返回 false —— 点了按钮像没反应。
+  // 所以这里自己画一个确认框。
+  function ask(message, onYes) {
+    $("modal-text").textContent = message;
+    $("modal").classList.remove("hide");
+    function close() {
+      $("modal").classList.add("hide");
+      $("modal-yes").removeEventListener("click", yes);
+      $("modal-no").removeEventListener("click", no);
+    }
+    function yes() { close(); onYes(); }
+    function no() { close(); }
+    $("modal-yes").addEventListener("click", yes);
+    $("modal-no").addEventListener("click", no);
+  }
+
+  // ---------------------------------------------------------------- 数据
+  function loadOverview() {
+    return V.apiGet("overview").then(function (d) {
+      var s = $("stats");
+      s.innerHTML = [
+        stat(d.total, "黑名单条目"),
+        stat(d.global_count, "全局生效"),
+        stat(d.group_count, "群专属"),
+        stat(d.groups, "涉及群数"),
+        stat(d.pending, "待审"),
+        stat(d.hits, "累计命中")
+      ].join("");
+      $("b-review").textContent = d.pending > 0 ? d.pending : "";
+      $("sub").textContent = "待审模式：" + (d.review_mode === "on" ? "已开启" : "关闭") +
+        " · OCR：" + (d.ocr_enabled ? "已启用" : "未启用") +
+        " · 禁言 " + d.mute_duration + " 秒";
+    }).catch(fail);
+  }
+  function stat(v, label) {
+    return '<div class="stat"><b>' + esc(v == null ? 0 : v) + "</b><span>" + esc(label) + "</span></div>";
+  }
+
+  function loadGroups() {
+    return V.apiGet("groups").then(function (d) {
+      state.groups = d.groups || [];
+      var opts = state.groups.map(function (g) {
+        var name = g.name || ("群 " + g.group);
+        return '<option value="' + esc(g.group) + '">' + esc(name) + "（" + g.count + "）</option>";
+      }).join("");
+      $("group-filter").innerHTML = '<option value="">全部群</option>' + opts;
+      $("add-group").innerHTML = '<option value="">作用于所有群</option>' + opts;
+      // 群号可以手填：黑名单里可能全是全局条目，「出现过的群」就是空的，
+      // 下拉框选不出来，但用户心里有群号。datalist 只是给个备选，不强绑。
+      $("bf-groups").innerHTML = state.groups.map(function (g) {
+        var name = g.name || ("群 " + g.group);
+        return '<option value="' + esc(g.group) + '">' + esc(name) + "</option>";
+      }).join("");
+    }).catch(fail);
+  }
+
+  function loadList() {
+    var params = { page: state.page, size: state.size, scope: $("scope").value };
+    var q = $("q").value.trim();
+    if (q) params.q = q;
+    var g = $("group-filter").value;
+    if (g) params.g = g;
+    return V.apiGet("list", params).then(function (d) {
+      state.pages = d.pages || 1;
+      $("pageinfo").textContent = d.page + " / " + state.pages + " · 共 " + d.total + " 条";
+      $("prev").disabled = d.page <= 1;
+      $("next").disabled = d.page >= state.pages;
+      var box = $("list");
+      if (!d.items || !d.items.length) {
+        box.innerHTML = '<div class="empty">这里还是空的。拉黑一张图试试「手动拉黑」。</div>';
+        return;
+      }
+      box.innerHTML = d.items.map(function (it) {
+        var scopeTag = it.scope === "all"
+          ? '<span class="tag all">全局</span>'
+          : '<span class="tag grp">' + esc(it.group_name || ("群 " + it.group)) + "</span>";
+        var thumb = it.thumb
+          ? '<div class="thumb" data-thumb="' + esc(it.id) + '">…</div>'
+          : '<div class="thumb">无图</div>';
+        return '<div class="card">' + thumb +
+          '<div class="body">' +
+            '<div class="title">' + esc(it.note || "（无备注）") + "</div>" +
+            '<div class="meta">' + scopeTag +
+              "<code>" + esc(it.id) + "</code> · 命中 " + it.hits + " 次" +
+              " · " + fmtTime(it.created_at) + "（" + dayAgo(it.created_at) + "）</div>" +
+          "</div>" +
+          '<div class="acts"><button class="danger ghost" data-del="' + esc(it.id) + '">移出</button></div>' +
+        "</div>";
+      }).join("");
+      // 缩略图异步补：一次拿一张，失败就显示「无图」
+      Array.prototype.forEach.call(box.querySelectorAll("[data-thumb]"), function (el) {
+        var id = el.getAttribute("data-thumb");
+        V.apiGet("thumb", { id: id }).then(function (r) {
+          if (r && r.src) {
+            el.innerHTML = '<img src="' + r.src + '" alt="" />';
+          } else {
+            el.textContent = "无图";
+          }
+        }).catch(function () { el.textContent = "无图"; });
+      });
+    }).catch(fail);
+  }
+
+  function loadReview() {
+    return V.apiGet("review").then(function (d) {
+      $("b-review").textContent = d.total > 0 ? d.total : "";
+      $("review-hint").textContent = d.total
+        ? "共 " + d.total + " 条待处理。确认后加进黑名单并补撤回/禁言；放行只丢掉这一条。"
+        : "没有待审记录。";
+      var box = $("review");
+      if (!d.items || !d.items.length) {
+        box.innerHTML = '<div class="empty">干净得很。</div>';
+        return;
+      }
+      box.innerHTML = d.items.map(function (it) {
+        var kind = it.kind === "ocr"
+          ? '<span class="tag ocr">认字</span>'
+          : '<span class="tag hash">认图</span>';
+        var who = it.group_name || ("群 " + it.group);
+        var ev = it.evidence
+          ? '<div class="meta">证据：' + esc(String(it.evidence).slice(0, 160)) + "</div>"
+          : "";
+        var thumb = it.thumb
+          ? '<div class="thumb" data-rthumb="' + esc(it.id) + '">…</div>'
+          : '<div class="thumb">无图</div>';
+        return '<div class="card pending">' + thumb +
+          '<div class="body">' +
+            '<div class="title">' + kind + esc(it.reason || "") + "</div>" +
+            '<div class="meta">' + esc(who) + " · 用户 <code>" + esc(it.user) + "</code> · " +
+              fmtTime(it.created_at) + "</div>" + ev +
+          "</div>" +
+          '<div class="acts">' +
+            '<button class="primary" data-ok="' + esc(it.id) + '">确认拉黑</button>' +
+            '<button class="ghost" data-pass="' + esc(it.id) + '">放行</button>' +
+          "</div>" +
+        "</div>";
+      }).join("");
+      Array.prototype.forEach.call(box.querySelectorAll("[data-rthumb]"), function (el) {
+        var id = el.getAttribute("data-rthumb");
+        V.apiGet("review/thumb", { id: id }).then(function (r) {
+          if (r && r.src) el.innerHTML = '<img src="' + r.src + '" alt="" />';
+          else el.textContent = "无图";
+        }).catch(function () { el.textContent = "无图"; });
+      });
+    }).catch(fail);
+  }
+
+  function loadSettings() {
+    return V.apiGet("settings").then(function (s) {
+      $("s-enabled").checked = !!s.enabled;
+      $("s-recall").checked = !!s.recall_enabled;
+      $("s-notify").checked = !!s.notify_on_hit;
+      $("s-ocr").checked = !!s.ocr_enabled;
+      $("s-mute").value = s.mute_duration;
+      $("s-review").value = s.review_mode === "on" ? "on" : "off";
+    }).catch(fail);
+  }
+
+  function refreshAll() {
+    loadOverview();
+    loadGroups();
+    loadList();
+    loadReview();
+  }
+
+  // ---------------------------------------------------------------- 交互
+  document.querySelectorAll(".tab").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var name = btn.getAttribute("data-tab");
+      state.tab = name;
+      document.querySelectorAll(".tab").forEach(function (b) { b.classList.toggle("on", b === btn); });
+      ["list", "review", "add", "settings"].forEach(function (k) {
+        $("tab-" + k).classList.toggle("hide", k !== name);
+      });
+      if (name === "review") loadReview();
+      if (name === "settings") loadSettings();
+    });
+  });
+
+  $("refresh").addEventListener("click", refreshAll);
+
+  var qTimer = null;
+  $("q").addEventListener("input", function () {
+    clearTimeout(qTimer);
+    qTimer = setTimeout(function () { state.page = 1; loadList(); }, 300);
+  });
+  $("scope").addEventListener("change", function () { state.page = 1; loadList(); });
+  $("group-filter").addEventListener("change", function () { state.page = 1; loadList(); });
+  $("prev").addEventListener("click", function () { if (state.page > 1) { state.page--; loadList(); } });
+  $("next").addEventListener("click", function () { if (state.page < state.pages) { state.page++; loadList(); } });
+
+  // 缩略图点开看大图。列表和待审两处共用，用委托免得每张图单独绑。
+  document.addEventListener("click", function (ev) {
+    var img = ev.target.closest(".thumb img");
+    if (img) {
+      $("lightbox-img").src = img.src;
+      $("lightbox").classList.remove("hide");
+      return;
+    }
+    if (ev.target.id === "lightbox" || ev.target.id === "lightbox-img") {
+      $("lightbox").classList.add("hide");
+    }
+  });
+
+  // 移出黑名单
+  $("list").addEventListener("click", function (ev) {
+    var btn = ev.target.closest("[data-del]");
+    if (!btn) return;
+    var id = btn.getAttribute("data-del");
+    ask("确定把 " + id + " 移出黑名单？移出后这张图就不再拦了。", function () {
+      btn.disabled = true;
+      V.apiPost("remove", { id: id }).then(function () {
+        toast("已移出");
+        loadList(); loadOverview(); loadGroups();
+      }).catch(function (e) { btn.disabled = false; fail(e); });
+    });
+  });
+
+  $("clear-list").addEventListener("click", function () {
+    toast("批量清空请一条条移出，面板不提供一键清空", true);
+  });
+
+  // 待审操作
+  $("review").addEventListener("click", function (ev) {
+    var okBtn = ev.target.closest("[data-ok]");
+    var passBtn = ev.target.closest("[data-pass]");
+    if (okBtn) {
+      var id = okBtn.getAttribute("data-ok");
+      okBtn.disabled = true;
+      V.apiPost("review/confirm", { id: id }).then(function (r) {
+        toast(r && r.punished ? "已拉黑并处罚" : "已拉黑");
+        loadReview(); loadOverview(); loadList(); loadGroups();
+      }).catch(function (e) { okBtn.disabled = false; fail(e); });
+      return;
+    }
+    if (passBtn) {
+      var pid = passBtn.getAttribute("data-pass");
+      passBtn.disabled = true;
+      V.apiPost("review/dismiss", { id: pid }).then(function () {
+        toast("已放行");
+        loadReview(); loadOverview();
+      }).catch(function (e) { passBtn.disabled = false; fail(e); });
+    }
+  });
+
+  $("clear-review").addEventListener("click", function () {
+    ask("把待审队列全部放行？图不会进黑名单。", function () {
+      V.apiPost("review/clear", {}).then(function () {
+        toast("已清空"); loadReview(); loadOverview();
+      }).catch(fail);
+    });
+  });
+
+  // 上传拉黑
+  var drop = $("drop");
+  drop.addEventListener("click", function () { $("file").click(); });
+  $("file").addEventListener("change", function (e) {
+    var f = e.target.files && e.target.files[0];
+    if (f) pickFile(f);
+  });
+  ["dragenter", "dragover"].forEach(function (t) {
+    drop.addEventListener(t, function (e) { e.preventDefault(); drop.classList.add("over"); });
+  });
+  ["dragleave", "drop"].forEach(function (t) {
+    drop.addEventListener(t, function (e) { e.preventDefault(); drop.classList.remove("over"); });
+  });
+  drop.addEventListener("drop", function (e) {
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) pickFile(f);
+  });
+  function pickFile(f) {
+    if (!/^image\//.test(f.type)) { toast("只能是图片", true); return; }
+    state.file = f;
+    var img = $("preview");
+    img.src = URL.createObjectURL(f);
+    $("preview-wrap").classList.remove("hide");
+    $("add-submit").disabled = false;
+    // 提示文字放在单独的 #drop-hint 里：如果用 textContent 清 drop，
+    // 里面的 file input 会被一起从 DOM 上摘掉，之后 appendChild(null) 就炸了。
+    $("drop-hint").textContent = "已选择：" + f.name + "（点这里重选）";
+  }
+  $("add-submit").addEventListener("click", function () {
+    if (!state.file) return;
+    var btn = this;
+    var file = state.file;
+    btn.disabled = true;
+    btn.textContent = "处理中…";
+    // 两步：先 upload 拿条目 id（桥接只传文件），再 add/meta 补群号备注
+    V.upload("add/upload", file)
+      .then(function (r) {
+        var id = r && r.id;
+        if (!id) throw new Error("上传没返回条目 id");
+        resetPicker();
+        return V.apiPost("add/meta", {
+          id: id,
+          group: $("add-group").value,
+          note: $("add-note").value
+        }).then(function () {
+          toast(r.duplicate ? "这张图本来就在黑名单里，已更新备注" : "已加入黑名单");
+          $("add-note").value = "";
+          loadList(); loadOverview(); loadGroups();
+        });
+      })
+      .catch(function (e) {
+        toast((e && e.message) || "上传失败", true);
+      })
+      .finally(function () {
+        btn.disabled = !state.file;
+        btn.textContent = "加入黑名单";
+      });
+  });
+
+  function resetPicker() {
+    state.file = null;
+    $("file").value = "";
+    $("preview-wrap").classList.add("hide");
+    $("preview").removeAttribute("src");
+    $("add-submit").disabled = true;
+    $("drop-hint").textContent = "点这里选图，或者把图片拖进来";
+  }
+
+  // 设置保存
+  // ============================== 补缩略图 ==============================
+  var bfTimer = null;
+
+  function bfRender(st) {
+    var parts = [];
+    parts.push("已扫 " + st.scanned + " 条消息 / " + st.images + " 张图");
+    parts.push("认出 " + st.matched + " 张");
+    parts.push("补上 " + st.filled + " 张");
+    parts.push("下到 " + st.downloaded + " 张");
+    parts.push("还差 " + st.missing + " 条没图");
+    if (st.closest && st.closest.distance !== undefined) {
+      parts.push("最像的是 " + (st.closest.note || st.closest.id) +
+        "，差 " + st.closest.distance + " 位");
+    }
+    var text = parts.join("，");
+    if (st.error) text += "。出错：" + st.error;
+    else if (st.running) text += "。正在翻历史…";
+    else text += "。停了。";
+    $("bf-status").textContent = text;
+  }
+
+  function bfPoll() {
+    clearTimeout(bfTimer);
+    V.apiGet("backfill/status").then(function (st) {
+      bfRender(st);
+      if (st.running) {
+        bfTimer = setTimeout(bfPoll, 1500);
+      } else {
+        loadList();
+        loadOverview();
+      }
+    }).catch(fail);
+  }
+
+  $("backfill-open").addEventListener("click", function () {
+    $("backfill").classList.remove("hide");
+    bfPoll();
+  });
+  $("bf-close").addEventListener("click", function () {
+    clearTimeout(bfTimer);
+    $("backfill").classList.add("hide");
+  });
+  $("bf-start").addEventListener("click", function () {
+    var btn = this;
+    var gid = $("bf-group").value;
+    if (!gid) {
+      toast("先选一个群，历史消息只能按群翻", true);
+      return;
+    }
+    btn.disabled = true;
+    V.apiPost("backfill/start", { group: gid, pages: parseInt($("bf-pages").value, 10) || 5 })
+      .then(function () {
+        toast("开始翻 " + gid + " 的历史");
+        bfPoll();
+      })
+      .catch(fail)
+      .finally(function () { btn.disabled = false; });
+  });
+
+  $("s-save").addEventListener("click", function () {
+    var btn = this;
+    btn.disabled = true;
+    V.apiPost("settings/save", {
+      enabled: $("s-enabled").checked,
+      recall_enabled: $("s-recall").checked,
+      notify_on_hit: $("s-notify").checked,
+      ocr_enabled: $("s-ocr").checked,
+      mute_duration: parseInt($("s-mute").value, 10) || 0,
+      review_mode: $("s-review").value
+    }).then(function (r) {
+      toast(r && r.saved ? "已保存并写入配置" : "已改，但没落盘（重启会还原）", !(r && r.saved));
+      loadOverview();
+    }).catch(fail).finally(function () { btn.disabled = false; });
+  });
+
+  // 启动：等 bridge SDK 出现（最多约 10 秒）
+  function boot(tries) {
+    var api = window.AstrBotPluginView || window.AstrBotPluginPage;
+    if (!api) {
+      if ((tries || 0) > 100) {
+        var tb = $("list-body");
+        if (tb) tb.innerHTML = '<tr><td colspan="6" class="empty">没等到 AstrBot 页面桥接脚本，请刷新页面重试。</td></tr>';
+        return;
+      }
+      setTimeout(function () { boot((tries || 0) + 1); }, 100);
+      return;
+    }
+    V = api;
+    V.ready().then(function () { refreshAll(); }).catch(function (e) { fail(e); });
+  }
+  boot(0);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+{
+  "metadata": {
+    "display_name": "Emoji Blacklist",
+    "desc": "Hash + OCR dual-line moderation with group admin commands"
+  },
+  "views": {
+    "panel": {
+      "title": "Emoji Blacklist Panel"
+    }
+  },
+  "pages": {
+    "panel": {
+      "title": "Emoji Blacklist Panel"
+    }
+  }
+}

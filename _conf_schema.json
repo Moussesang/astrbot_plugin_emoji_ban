@@ -1,0 +1,181 @@
+{
+  "enabled": {
+    "label": "启用插件",
+    "description": "启用表情包黑名单审核",
+    "type": "bool",
+    "default": true,
+    "hint": "关闭后不再检查消息，但黑名单数据保留"
+  },
+  "recall_enabled": {
+    "label": "命中后撤回",
+    "description": "命中黑名单时撤回该消息",
+    "type": "bool",
+    "default": true,
+    "hint": "撤回需要机器人是群管理员"
+  },
+  "mute_duration": {
+    "label": "禁言时长（秒）",
+    "description": "命中黑名单后禁言发送者的秒数",
+    "type": "int",
+    "default": 600,
+    "hint": "填 0 表示只撤回不禁言；600 = 10 分钟，最大 2592000（30 天）"
+  },
+  "review_mode": {
+    "description": "待审模式",
+    "type": "string",
+    "hint": "off = 命中直接撤回+禁言（默认）。on = 命中只记进待审队列，不撤回不禁言，等你在 Web 面板上逐条确认。（插件页面：控制台 - 插件 - 本插件 - 面板）",
+    "options": [
+      "off",
+      "on"
+    ],
+    "default": "off"
+  },
+  "notify_on_hit": {
+    "label": "命中后提示",
+    "description": "在群里发一条提示",
+    "type": "bool",
+    "default": true,
+    "hint": "太吵可以关掉"
+  },
+  "notify_text": {
+    "label": "提示文案",
+    "description": "命中后发送的提示文字",
+    "type": "string",
+    "default": "这张图在本群被拉黑了，发的人也一起收拾了。",
+    "hint": "支持 {user}（发送者昵称）和 {duration}（禁言秒数）两个占位符；留空则不提示"
+  },
+  "exempt_admin": {
+    "label": "管理员豁免",
+    "description": "群主/群管理/全局管理员不受检查",
+    "type": "bool",
+    "default": true,
+    "hint": "建议开启，否则管理员自己发这张图也会被禁言"
+  },
+  "phash_threshold": {
+    "label": "pHash 阈值",
+    "description": "感知哈希允许的最大汉明距离",
+    "type": "int",
+    "default": 8,
+    "hint": "建议 1-24，越小越严格。8 能容忍压缩/轻微缩放/加边距；调到 4 以下连重新保存过的图都可能认不出，调到 14 以上容易误伤同模板的其他表情包"
+  },
+  "dhash_threshold": {
+    "label": "dHash 阈值",
+    "description": "差值哈希允许的最大汉明距离",
+    "type": "int",
+    "default": 10,
+    "hint": "建议 1-28，作为辅助校验，防止 pHash 在大面积纯色图上误判。一般不用动"
+  },
+  "whitelist_groups": {
+    "label": "只在这些群生效",
+    "description": "群号白名单",
+    "type": "list",
+    "default": [],
+    "items": {
+      "type": "string"
+    },
+    "hint": "留空表示所有群都生效；填了群号则只在这些群检查"
+  },
+  "admin_ids": {
+    "label": "额外管理员",
+    "description": "不受检查的 QQ 号",
+    "type": "list",
+    "default": [],
+    "items": {
+      "type": "string"
+    },
+    "hint": "除了群主/群管理和 AstrBot 全局管理员之外，再豁免这些人"
+  },
+  "color_threshold": {
+    "label": "颜色阈值",
+    "description": "颜色指纹允许的最大平均绝对差",
+    "type": "float",
+    "default": 0.02,
+    "hint": "0~1，越小越严格。用来挡住「同一套模板换了颜色」的另一张图：实测同一张图的各种变形都在 0.003 以内，换色都在 0.065 以上，默认 0.02 正好卡在中间"
+  },
+  "ocr_enabled": {
+    "label": "启用 LLM 识图",
+    "description": "用大模型把图片里的文字读出来，按关键词拦截",
+    "type": "bool",
+    "default": false,
+    "hint": "开启后每张图会调一次 LLM，会消耗 token。不依赖群管插件"
+  },
+  "ocr_provider_id": {
+    "label": "识图模型",
+    "description": "用哪个 provider 识图，留空则用当前默认对话模型",
+    "type": "string",
+    "default": "",
+    "hint": "填后台的 provider id，例如 command/deepseek/deepseek-v4.1-flash"
+  },
+  "ocr_mode": {
+    "label": "识别模式",
+    "description": "text_only=只转录文字；default=内容+文字；strict=严格审核",
+    "type": "string",
+    "default": "text_only",
+    "hint": "只要拦关键词就选 text_only，最省钱也最准"
+  },
+  "ocr_keywords": {
+    "label": "拦截关键词",
+    "description": "图中出现这些词就撤回+禁言",
+    "type": "list",
+    "default": [],
+    "items": {
+      "type": "string"
+    },
+    "hint": "一行一个。支持 /正则/ 写法，其余按包含匹配（不分大小写）"
+  },
+  "ocr_punish_on_keyword": {
+    "label": "关键词直接处罚",
+    "description": "命中关键词就撤回并禁言",
+    "type": "bool",
+    "default": true,
+    "hint": "关掉后只写日志不处罚，适合先观察一段时间"
+  },
+  "ocr_always_scan": {
+    "label": "没配关键词也逐图识别",
+    "description": "即使关键词列表为空也调用 LLM，把识别结果写进日志",
+    "type": "bool",
+    "default": false,
+    "hint": "只用于调试，长期开着很费 token"
+  },
+  "ocr_timeout": {
+    "label": "识图超时（秒）",
+    "description": "单张图等待模型返回的最长时间",
+    "type": "int",
+    "default": 60,
+    "hint": "建议 30-90"
+  },
+  "ocr_concurrency": {
+    "label": "识图并发",
+    "description": "同时最多识别几张图",
+    "type": "int",
+    "default": 4,
+    "hint": "建议 1-8，太高容易被模型限流"
+  },
+  "ocr_max_images": {
+    "label": "每条消息最多识别几张",
+    "description": "防止有人一次发一堆图刷爆额度",
+    "type": "int",
+    "default": 2,
+    "hint": "建议 1-4"
+  },
+  "group_admin_enabled": {
+    "type": "bool",
+    "description": "群管指令总开关（/群管 禁言、踢人等）",
+    "default": true
+  },
+  "group_admin_require_bot_admin": {
+    "type": "bool",
+    "description": "机器人不是管理员时直接拒绝群管操作（建议开）",
+    "default": true
+  },
+  "group_admin_ban_duration": {
+    "type": "int",
+    "description": "群管禁言默认时长（秒），指令里写 10m、2h 可覆盖",
+    "default": 600
+  },
+  "group_admin_kick_recall": {
+    "type": "int",
+    "description": "踢人前顺手撤回他最近几条消息，0 表示不撤",
+    "default": 0
+  }
+}

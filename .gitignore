@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 本地跑测用的脚本，不进仓库
+test_*.py
+reload_plugin.py
+
+# 插件运行期产生的数据
+data/
+*.log
+.DS_Store
+Thumbs.db
