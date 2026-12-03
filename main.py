@@ -76,6 +76,7 @@ except Exception:  # pragma: no cover - 极旧版本兜底
     from astrbot.core.message.components import Image, Reply  # type: ignore
 
 from .group_admin import GroupAdmin
+from .escalation import MuteEscalator
 from .ocr import VisionOCR, guess_image_kind
 from .clipvec import ClipEncoder
 from .phash import color_distance, hamming, hash_variants, normalize_for_thumb
@@ -108,7 +109,7 @@ def _get_data_dir() -> Path:
     name=PLUGIN_NAME,
     author="work",
     desc="认图（感知哈希）+ 认字（大模型 OCR）两路拦违规图，另附整套群管指令与 Web 管理面板，不依赖其他插件",
-    version="1.3.2",
+    version="1.3.3",
     repo="",
 )
 class EmojiBanPlugin(Star):
@@ -123,6 +124,7 @@ class EmojiBanPlugin(Star):
         self._hash_cache: dict = {}
         # 命中计数落盘的节流时间戳（避免每条命中都写一次文件）
         self._last_flush = 0.0
+        self._mutes = MuteEscalator()
         # 本插件自带的 LLM 识图，不依赖群管插件
         self.ocr = VisionOCR(context, self._cfg)
         # CLIP 语义向量（可选重型层）：没装 onnxruntime 或没下模型时
@@ -512,6 +514,24 @@ class EmojiBanPlugin(Star):
             return
 
     # ================================================================ 处罚
+    def _next_mute(self, group_id: str, user_id: str) -> Tuple[int, int]:
+        """算这次该禁言多少秒。开「禁言累加」时按人逐次加重，否则用基础时长。
+
+        返回 (秒数, 该人当前连续次数)；次数 1 表示第一次（基础时长）。
+        """
+        base = self._cfg_int("mute_duration", 600)
+        if not self._cfg_bool("mute_escalate", False) or not group_id or not user_id:
+            return base, 0
+        self._mutes.step = self._cfg_int("mute_step", 3)
+        self._mutes.decay = self._cfg_int("mute_decay", 300)
+        self._mutes.cap = self._cfg_int("mute_max", 0)
+        duration, count = self._mutes.hit((group_id, user_id), base)
+        try:
+            self._mutes.gc()
+        except Exception:
+            pass
+        return duration, count
+
     async def _punish(
         self,
         event,
@@ -533,7 +553,7 @@ class EmojiBanPlugin(Star):
                 result = await self._call_action(event, "delete_msg", message_id=mid)
                 recalled = result is not None
 
-        duration = self._cfg_int("mute_duration", 600)
+        duration, esc_count = self._next_mute(group_id, user_id)
         banned = False
         if duration > 0 and group_id and user_id:
             result = await self._call_action(
@@ -559,7 +579,8 @@ class EmojiBanPlugin(Star):
         note = (item.get("note") or item.get("id") or "") if item else reason
         logger.info(
             f"[表情包黑名单] 群 {group_id} 用户 {user_id} 触发拦截「{note}」"
-            f"（撤回={recalled} 禁言={banned} {duration}s）"
+            f"（撤回={recalled} 禁言={banned} {duration}s"
+            f"{' 累加第' + str(esc_count) + '级' if esc_count > 1 else ''}）"
         )
         if evidence:
             logger.info(f"[表情包黑名单] 证据：{evidence[:300]}")
@@ -667,7 +688,7 @@ class EmojiBanPlugin(Star):
             result = await self._call_action(None, "delete_msg", message_id=message_id)
             acted = acted or result is not None
 
-        duration = self._cfg_int("mute_duration", 600)
+        duration, esc_count = self._next_mute(group_id, user_id)
         if duration > 0 and group_id and user_id:
             result = await self._call_action(
                 None,
@@ -687,7 +708,8 @@ class EmojiBanPlugin(Star):
 
         logger.info(
             f"[表情包黑名单] 待审确认执行 群 {group_id} 用户 {user_id} "
-            f"撤回={bool(message_id)} 禁言={duration}s 生效={acted}"
+            f"撤回={bool(message_id)} 禁言={duration}s"
+            f"{' 累加第' + str(esc_count) + '级' if esc_count > 1 else ''} 生效={acted}"
         )
         return acted
 

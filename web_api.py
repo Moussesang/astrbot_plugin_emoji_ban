@@ -499,6 +499,10 @@ class WebPanel:
             "ocr_text_similarity": self.plugin.text_similarity,
             "clip_enabled": self.plugin._cfg_bool("clip_enabled", False),
             "skip_color_gate": self.plugin.color_gate_enabled,
+            "mute_escalate": self.plugin._cfg_bool("mute_escalate", False),
+            "mute_step": self.plugin._cfg_int("mute_step", 3),
+            "mute_decay": self.plugin._cfg_int("mute_decay", 300),
+            "mute_max": self.plugin._cfg_int("mute_max", 0),
         }
         return _ok(cfg)
 
@@ -537,6 +541,7 @@ class WebPanel:
             "variant_gray_dh", "variant_gray_color_mult",
             "ocr_text_fingerprint", "ocr_text_similarity",
             "clip_enabled", "skip_color_gate",
+            "mute_escalate", "mute_step", "mute_decay", "mute_max",
         }
         int_keys = {
             "variant_ph_relax": (0, 24, 6),
@@ -544,6 +549,9 @@ class WebPanel:
             "region_ph_relax": (0, 24, 6),
             "variant_gray_ph": (0, 24, 6),
             "variant_gray_dh": (0, 28, 4),
+            "mute_step": (0, 86400, 3),
+            "mute_decay": (0, 86400, 300),
+            "mute_max": (0, 2592000, 0),
         }
         float_keys = {
             "region_color_mult": (1.0, 10.0, 2.0),
@@ -557,7 +565,7 @@ class WebPanel:
             if key in ("enabled", "recall_enabled", "notify_on_hit", "ocr_enabled",
                        "region_hash_enabled", "variant_gray_collect",
                        "ocr_text_fingerprint", "clip_enabled",
-                       "skip_color_gate"):
+                       "skip_color_gate", "mute_escalate"):
                 value = bool(value)
             elif key in int_keys:
                 lo, hi, _ = int_keys[key]

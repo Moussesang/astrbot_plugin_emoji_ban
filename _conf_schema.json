@@ -30,6 +30,33 @@
     ],
     "default": "off"
   },
+  "mute_escalate": {
+    "label": "禁言累加",
+    "description": "同一人反复触发拦截时逐次加重禁言：第 1 次基础时长，之后每次 +步长",
+    "type": "bool",
+    "default": false,
+    "hint": "按「群+人」分别计数；超过衰减窗口没再犯，每过一个窗口降 1 级，最终回到基础时长"
+  },
+  "mute_step": {
+    "label": "累加步长（秒）",
+    "description": "每多触发一次，禁言在基础时长上多加的秒数",
+    "type": "int",
+    "default": 3,
+    "hint": "基础 600 + 步长 3：第 1 次 600s、第 2 次 603s、第 3 次 606s……"
+  },
+  "mute_decay": {
+    "label": "恢复窗口（秒）",
+    "description": "多少秒没再触发就降 1 级，降回 0 级即恢复基础时长",
+    "type": "int",
+    "default": 300,
+    "hint": "默认 300 秒（5 分钟）：安静 5 分钟降 1 级，再 5 分钟再降 1 级……"
+  },
+  "mute_max": {
+    "label": "累加封顶（秒）",
+    "description": "累加后的禁言上限，0 = 不封顶",
+    "type": "int",
+    "default": 0
+  },
   "notify_on_hit": {
     "label": "命中后提示",
     "description": "在群里发一条提示",
