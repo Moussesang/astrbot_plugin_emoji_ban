@@ -158,6 +158,97 @@
     "default": 2,
     "hint": "建议 1-4"
   },
+  "variant_ph_relax": {
+    "label": "变体档 pHash 放宽",
+    "description": "标记为变体档的条目，匹配时放宽的 pHash 距离",
+    "type": "int",
+    "default": 6,
+    "hint": "0-24。变体档条目判定阈值 = 普通阈值 + 这个放宽量，用来吃轻微改图；只在条目上手动开（添加时带 -v 或面板开关）"
+  },
+  "variant_dh_relax": {
+    "label": "变体档 dHash 放宽",
+    "description": "变体档条目放宽的 dHash 距离",
+    "type": "int",
+    "default": 4,
+    "hint": "0-28"
+  },
+  "region_hash_enabled": {
+    "label": "启用区域哈希",
+    "description": "对图片顶部 70% 单独算 pHash，专治原图加了字幕/贴条",
+    "type": "bool",
+    "default": true,
+    "hint": "字幕/贴纸大多加在底部，顶部区域哈希几乎不受影响"
+  },
+  "region_ph_relax": {
+    "label": "区域哈希阈值",
+    "description": "顶部区域哈希允许的最大汉明距离",
+    "type": "int",
+    "default": 6,
+    "hint": "0-24，越小越严格"
+  },
+  "region_color_mult": {
+    "label": "区域命中颜色倍率",
+    "description": "区域哈希命中时颜色阈值放大几倍",
+    "type": "float",
+    "default": 2.0,
+    "hint": "加字幕可能改到底部色块，命中区域时颜色判定放宽（阈值 × 这个倍率）"
+  },
+  "skip_color_gate": {
+    "label": "跳过颜色闸门",
+    "description": "完全信任 pHash/dHash：同图不同滤镜调色一律命中",
+    "type": "bool",
+    "default": false,
+    "hint": "滤镜与恶意换色无法自动区分，开启后换色绕过也会被拦；只想放行个别条目可改用变体档（表情包 变体 <id>）"
+  },
+  "variant_gray_collect": {
+    "label": "灰区自学习",
+    "description": "差一点没够阈值但明显高于随机距离的图，转待审面板确认",
+    "type": "bool",
+    "default": true,
+    "hint": "确认后自动并进原条目（作为另一组指纹），下次直接命中；关掉则完全跳过"
+  },
+  "variant_gray_ph": {
+    "label": "灰区 pHash 下限",
+    "description": "pHash 距离达到这个值才算灰区候选",
+    "type": "int",
+    "default": 6,
+    "hint": "0-24。小于普通阈值就直接命中了；这里的候选是「阈值+0 到 +6」这段"
+  },
+  "variant_gray_dh": {
+    "label": "灰区 dHash 下限",
+    "description": "dHash 距离达到这个值才算灰区候选",
+    "type": "int",
+    "default": 4,
+    "hint": "0-28"
+  },
+  "variant_gray_color_mult": {
+    "label": "灰区颜色倍率",
+    "description": "灰区候选的颜色判定放大倍数",
+    "type": "float",
+    "default": 3.0,
+    "hint": "颜色差超过 阈值×倍率 就不算灰区，防止把换色图误当变体"
+  },
+  "ocr_text_fingerprint": {
+    "label": "文本指纹",
+    "description": "用 OCR 转出的文字做相似度指纹，吃同模板换字的图",
+    "type": "bool",
+    "default": false,
+    "hint": "需要同时开 LLM 识图；条目存了文字后，之后每张图的 OCR 文字都会与条目比对"
+  },
+  "ocr_text_similarity": {
+    "label": "文本相似度阈值",
+    "description": "OCR 文字与条目文字的最小相似度",
+    "type": "float",
+    "default": 0.85,
+    "hint": "0.5-1.0，用 difflib 序列相似度，越高越严格"
+  },
+  "clip_enabled": {
+    "label": "启用 CLIP 语义指纹",
+    "description": "用本地 CLIP 模型给图算语义向量，吃大改图/换风格",
+    "type": "bool",
+    "default": false,
+    "hint": "首次开启会自动下载模型（约几十 MB），识别有额外耗时；关闭则完全不加载"
+  },
   "group_admin_enabled": {
     "type": "bool",
     "description": "群管指令总开关（/群管 禁言、踢人等）",

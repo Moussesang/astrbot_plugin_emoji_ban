@@ -3,10 +3,13 @@
 
 两条独立的识别线，一次下载喂两边：
 
-认图（感知哈希，不烧 token）
-    给图片算 pHash / dHash / 颜色指纹，把被拉黑的那张图记下来。
-    之后任何人发同一张图，哪怕被压缩、转发、加过水印、改过大小，
-    都能认出来并撤回 + 禁言。适合「这一张图本身违规」的场景。
+认图（感知哈希为主，不烧 token）
+    给图片算 pHash / dHash / 颜色指纹（动图多帧采样 + 上 70% 区域哈希），
+    把被拉黑的那张图记下来。之后任何人发同一张图，哪怕被压缩、转发、
+    加过水印、改过大小、贴到画布上、加了字幕，都能认出来并撤回 + 禁言。
+    「变体档」条目还能放宽阈值、跳过颜色闸门，吃下同图换色的变体。
+    （可选）CLIP 语义向量认「画面内容像不像」，专治同角色不同构图的
+    二创变体；完全可选，没装 onnxruntime 时自动跳过。
 
 认字（LLM 视觉识别，自带实现）
     用大模型把图里的文字读出来，按关键词命中就撤回 + 禁言。
@@ -16,10 +19,15 @@
 
 工作流程：
     消息进来 -> 取出所有图片段（含被引用消息里的图）
-             -> 下载一次字节，算 pHash / dHash
-             -> 与黑名单比汉明距离，命中就撤回 + 禁言，结束
-             -> 没命中，把同一份字节交给 OCR 转录
-             -> 文字命中关键词，撤回 + 禁言
+             -> 下载一次字节，算 pHash / dHash（动图多帧 + 区域哈希）
+             -> 与黑名单比距离（常规/变体档/区域哈希三档），命中就撤回
+                + 禁言，结束
+             -> 没命中，灰区比对：离某条黑名单很近的图进待审，管理员
+                确认后并进原条目（变体自学习）
+             -> （可选）CLIP 语义比对：画面内容像的图按语义命中
+             -> 最后把同一份字节交给 OCR 转录
+             -> 文字命中关键词，撤回 + 禁言；文字与某条黑名单高度相似
+                也算命中（文本指纹）
 
 已知限制：QQ 商城表情（mface）在 AstrBot 的 aiocqhttp 适配器里就被丢弃，
 不会出现在消息里，所以本插件只能覆盖以图片形式发送的表情包。
@@ -28,6 +36,8 @@
     /表情包黑名单                   查看帮助
     /表情包黑名单 add [备注]        拉黑（作用于所有群）
     /表情包黑名单 add 本群 [备注]   只在当前群拉黑
+    /表情包黑名单 add -v [备注]     拉黑并开「变体档」（吃同图换色变体）
+    /表情包黑名单 变体 <id> [on/off] 开关某条的变体档
     /表情包黑名单 del <id>          移除
     /表情包黑名单 list              查看本群生效的条目
     /表情包黑名单 clear [all]       清空本群专属条目；clear all 清空全部
@@ -67,6 +77,7 @@ except Exception:  # pragma: no cover - 极旧版本兜底
 
 from .group_admin import GroupAdmin
 from .ocr import VisionOCR, guess_image_kind
+from .clipvec import ClipEncoder
 from .phash import color_distance, hamming, hash_variants, normalize_for_thumb
 from .backfill import BackfillJob
 from .review import ReviewQueue
@@ -97,7 +108,7 @@ def _get_data_dir() -> Path:
     name=PLUGIN_NAME,
     author="work",
     desc="认图（感知哈希）+ 认字（大模型 OCR）两路拦违规图，另附整套群管指令与 Web 管理面板，不依赖其他插件",
-    version="1.2.0",
+    version="1.3.2",
     repo="",
 )
 class EmojiBanPlugin(Star):
@@ -114,6 +125,9 @@ class EmojiBanPlugin(Star):
         self._last_flush = 0.0
         # 本插件自带的 LLM 识图，不依赖群管插件
         self.ocr = VisionOCR(context, self._cfg)
+        # CLIP 语义向量（可选重型层）：没装 onnxruntime 或没下模型时
+        # active=False，主流程自动跳过，不影响原有识别链路
+        self.clip = ClipEncoder(self._cfg, self.data_dir)
         # 群管动作，同样自带实现
         self.admin = GroupAdmin(self)
         self._bot_uid = ""
@@ -167,6 +181,60 @@ class EmojiBanPlugin(Star):
         except Exception:
             value = 0.02
         return max(0.001, min(0.5, value))
+
+    def _cfg_float(self, key: str, default: float) -> float:
+        try:
+            return float(self.config.get(key, default))
+        except Exception:
+            return default
+
+    @property
+    def variant_ph_relax(self) -> int:
+        return max(0, min(24, self._cfg_int("variant_ph_relax", 6)))
+
+    @property
+    def variant_dh_relax(self) -> int:
+        return max(0, min(28, self._cfg_int("variant_dh_relax", 4)))
+
+    @property
+    def region_hash_enabled(self) -> bool:
+        return self._cfg_bool("region_hash_enabled", True)
+
+    @property
+    def region_ph_relax(self) -> int:
+        return max(0, min(24, self._cfg_int("region_ph_relax", 6)))
+
+    @property
+    def region_color_mult(self) -> float:
+        return max(1.0, min(10.0, self._cfg_float("region_color_mult", 2.0)))
+
+    @property
+    def color_gate_enabled(self) -> bool:
+        return self._cfg_bool("skip_color_gate", False)
+
+    @property
+    def gray_collect(self) -> bool:
+        return self._cfg_bool("variant_gray_collect", True)
+
+    @property
+    def gray_ph(self) -> int:
+        return max(0, min(24, self._cfg_int("variant_gray_ph", 6)))
+
+    @property
+    def gray_dh(self) -> int:
+        return max(0, min(28, self._cfg_int("variant_gray_dh", 4)))
+
+    @property
+    def gray_color_mult(self) -> float:
+        return max(1.0, min(10.0, self._cfg_float("variant_gray_color_mult", 3.0)))
+
+    @property
+    def text_fingerprint(self) -> bool:
+        return self._cfg_bool("ocr_text_fingerprint", True)
+
+    @property
+    def text_similarity(self) -> float:
+        return max(0.5, min(1.0, self._cfg_float("ocr_text_similarity", 0.85)))
 
     # ================================================================ OneBot 访问
     async def _get_client(self, event: AstrMessageEvent = None):
@@ -390,9 +458,9 @@ class EmojiBanPlugin(Star):
 
     # ================================================================ OCR 拦截
     async def _ocr_check(self, event, group_id: str, user_id: str, pending) -> None:
-        """逐图 OCR，命中关键词就按拼图处罚。"""
+        """逐图 OCR：命中关键词按关键词处罚；文字与某条黑名单高度相似也算命中。"""
         limit = self.ocr.max_images
-        for data, hashes, image in pending[:limit]:
+        for data, hashes, image, _sha in pending[:limit]:
             is_gif, is_sticker = guess_image_kind(image)
             text = await self.ocr.recognize(
                 data, is_gif=is_gif, is_sticker=is_sticker
@@ -404,6 +472,28 @@ class EmojiBanPlugin(Star):
                 "[表情包黑名单] OCR 结果（群 %s）：%s", group_id, text[:200]
             )
             if not hits or not self.ocr.punish_on_keyword:
+                # 没踩关键词：再试文本指纹——和某条黑名单的文字高度相似也算
+                if self.text_fingerprint and self.store.has_text():
+                    titem, ratio = self.store.find_text_match(text, self.text_similarity)
+                    if titem:
+                        reason = (
+                            f"图内文字与黑名单「{titem.get('note') or titem.get('id')}」"
+                            f"相似度 {ratio:.2f}"
+                        )
+                        if self.review_on:
+                            self._queue_review(
+                                event,
+                                group_id,
+                                user_id,
+                                "ocr_text",
+                                reason=reason,
+                                evidence=text,
+                                item_id=str(titem.get("id") or ""),
+                                data=data,
+                            )
+                            continue
+                        await self._punish(event, group_id, user_id, titem, reason=reason, evidence=text)
+                        return
                 continue
             reason = "图内文字命中关键词：" + "、".join(hits)
             if self.review_on:
@@ -513,6 +603,7 @@ class EmojiBanPlugin(Star):
         hits=None,
         hashes=None,
         item_id: str = "",
+        sha: str = "",
         data: Optional[bytes] = None,
     ) -> Optional[dict]:
         """把一次命中塞进待审队列（不撤回、不禁言），返回入队条目。"""
@@ -531,9 +622,16 @@ class EmojiBanPlugin(Star):
             except Exception:
                 hashes = None
         pairs = []
-        for triple in hashes or []:
+        for quad in hashes or []:
             try:
-                pairs.append([int(triple[0]), int(triple[1]), int(triple[2])])
+                row = [int(quad[0]), int(quad[1]), int(quad[2])]
+                if len(quad) > 3 and quad[3]:
+                    row.append(int(quad[3]))
+                if len(quad) > 4 and quad[4]:
+                    row.append(int(quad[4]))
+                if len(quad) > 5 and quad[5]:
+                    row.append(round(float(quad[5]), 4))
+                pairs.append(row)
             except Exception:
                 continue
         entry = self.review.push(
@@ -546,6 +644,7 @@ class EmojiBanPlugin(Star):
             hits=list(hits or []),
             hashes=pairs,
             item_id=item_id,
+            sha=sha,
             thumb=thumb,
         )
         logger.info(
@@ -671,15 +770,28 @@ class EmojiBanPlugin(Star):
             if not analysis:
                 continue
             data, hashes = analysis
+            # 内容摘要：灰区待审去重用（同一张图反复刷屏只排一次队）
+            sha = hashlib.blake2b(data, digest_size=16).hexdigest()
             if hashes and len(self.store):
-                item = self.store.find_match(
+                item, kind = self.store.match_detail(
                     hashes,
                     group_id,
                     self.ph_threshold,
                     self.dh_threshold,
                     self.color_threshold,
+                    variant_ph_relax=self.variant_ph_relax,
+                    variant_dh_relax=self.variant_dh_relax,
+                    region_enabled=self.region_hash_enabled,
+                    region_ph_relax=self.region_ph_relax,
+                    region_color_mult=self.region_color_mult,
+                    color_gate_enabled=self.color_gate_enabled,
                 )
                 if item:
+                    kind_text = {
+                        "exact": "命中黑名单",
+                        "variant": "命中黑名单（变体档）",
+                        "region": "命中黑名单（区域哈希：疑似原图加了字幕/贴条）",
+                    }[kind]
                     # 老条目（加缩略图功能之前入库的）thumb 是空串，磁盘上也没原图，
                     # 只能等这张图再次出现时顺手补一张。补不上就算了，不影响拦截。
                     if not item.get("thumb"):
@@ -696,15 +808,86 @@ class EmojiBanPlugin(Star):
                             group_id,
                             user_id,
                             "hash",
-                            reason="命中黑名单「" + str(item.get("note") or item.get("id")) + "」",
+                            reason=kind_text + "「" + str(item.get("note") or item.get("id")) + "」",
                             hashes=hashes,
                             item_id=str(item.get("id") or ""),
+                            sha=sha,
                             data=data,
                         )
                         return
                     await self._punish(event, group_id, user_id, item)
                     return
-            pending.append((data, hashes, image))
+            pending.append((data, hashes, image, sha))
+
+        # 认图没命中：先试 CLIP 语义（可选层），再灰区自学习，最后 OCR 认字。
+        if pending and self.clip.active and len(self.store):
+            remaining = []
+            for data, hashes, image, sha in pending:
+                vec = await asyncio.to_thread(self.clip.embed, data)
+                if not vec:
+                    remaining.append((data, hashes, image, sha))
+                    continue
+                citem, csim = self.store.find_clip_match(vec, self.clip.threshold)
+                if not citem:
+                    remaining.append((data, hashes, image, sha))
+                    continue
+                reason = (
+                    f"语义命中「{citem.get('note') or citem.get('id')}」"
+                    f"（CLIP 相似度 {csim:.3f}）"
+                )
+                if self.review_on:
+                    self._queue_review(
+                        event,
+                        group_id,
+                        user_id,
+                        "clip",
+                        reason=reason,
+                        hashes=hashes,
+                        item_id=str(citem.get("id") or ""),
+                        sha=sha,
+                        data=data,
+                    )
+                    continue
+                await self._punish(event, group_id, user_id, citem)
+                return
+            pending = remaining
+
+        # 灰区自学习：没到拉黑阈值、但离某条黑名单很近的图，发去待审；
+        # 管理员确认是同一张的变体后并进原条目，下次直接命中。
+        if pending and self.gray_collect and len(self.store):
+            for data, hashes, image, sha in pending:
+                if not hashes or self.review.has_sha(sha):
+                    continue
+                gitem, ginfo = self.store.find_gray_zone(
+                    hashes,
+                    group_id,
+                    self.ph_threshold,
+                    self.dh_threshold,
+                    self.color_threshold,
+                    relax_ph=self.gray_ph,
+                    relax_dh=self.gray_dh,
+                    color_mult=self.gray_color_mult,
+                    color_gate_enabled=self.color_gate_enabled,
+                )
+                if not gitem or not ginfo:
+                    continue
+                detail = f"pHash距{ginfo['ph']}/dHash距{ginfo['dh']}"
+                if ginfo.get("color") is not None:
+                    detail += f"/颜色差{ginfo['color']:.3f}"
+                self._queue_review(
+                    event,
+                    group_id,
+                    user_id,
+                    "variant_gray",
+                    reason=(
+                        f"疑似变体：离「{gitem.get('note') or gitem.get('id')}」很近"
+                        f"（{detail}），确认后并入原条目"
+                    ),
+                    hashes=hashes,
+                    item_id=str(gitem.get("id") or ""),
+                    sha=sha,
+                    data=data,
+                )
 
         # 认图没命中，再让 LLM 认字：广告、引流、违规话术这类图每张都不一样，
         # 哈希认不出，但字是同一套，靠关键词拦。
@@ -780,6 +963,8 @@ class EmojiBanPlugin(Star):
           /表情包黑名单              查看帮助
           /表情包黑名单 add [备注]   拉黑（回复图片或本条带图）
           /表情包黑名单 add 本群 [备注]  只在本群拉黑
+          /表情包黑名单 add -v [备注]   拉黑并开「变体档」（吃同图换色变体）
+          /表情包黑名单 变体 <id> [on/off]  开关某条的变体档
           /表情包黑名单 del <id>     移除
           /表情包黑名单 list         查看本群生效条目
           /表情包黑名单 clear        清空全群条目
@@ -807,9 +992,14 @@ class EmojiBanPlugin(Star):
             # 为真来判断（空串是假值），必须单独记一个标志位。
             scope_group = ""
             want_local = False
-            if args and args[0] in ("本群", "-g", "--group", "group"):
+            while args and args[0] in ("本群", "-g", "--group", "group"):
                 want_local = True
                 scope_group = group_id
+                args = args[1:]
+            # -v / 变体：给这条新条目直接开变体档
+            want_variant = False
+            while args and args[0] in ("-v", "--variant", "变体"):
+                want_variant = True
                 args = args[1:]
             if not is_admin:
                 yield event.plain_result("只有管理员能往黑名单里加图。")
@@ -827,6 +1017,27 @@ class EmojiBanPlugin(Star):
                 yield event.plain_result("这张图读不出来（下载或解码失败），换一张试试。")
                 return
             note = " ".join(args).strip()
+            # OCR 开着就把图里的文字记下来：同模板换字的图靠文本指纹认
+            ocr_text = ""
+            if self.ocr.enabled and self.text_fingerprint:
+                try:
+                    is_gif, is_sticker = guess_image_kind(images[0])
+                    ocr_text = (
+                        await self.ocr.recognize(
+                            analysis[0], is_gif=is_gif, is_sticker=is_sticker
+                        )
+                        or ""
+                    )
+                except Exception:
+                    ocr_text = ""
+            # CLIP 活着就把语义向量也存上：老条目入库时没向量，
+            # 这里补齐新条目，语义比对才有底子
+            clip_vec = None
+            if self.clip.active:
+                try:
+                    clip_vec = await asyncio.to_thread(self.clip.embed, analysis[0])
+                except Exception:
+                    clip_vec = None
             item = self.store.add(
                 hashes,
                 note=note,
@@ -834,6 +1045,9 @@ class EmojiBanPlugin(Star):
                 ph_threshold=self.ph_threshold,
                 dh_threshold=self.dh_threshold,
                 color_threshold=self.color_threshold,
+                variant=want_variant,
+                text=ocr_text,
+                clip=clip_vec,
             )
             # 顺手存一张缩略图，后台面板列表里能直接看到是什么图
             try:
@@ -846,8 +1060,41 @@ class EmojiBanPlugin(Star):
             yield event.plain_result(
                 f"已拉黑：{item['id']}（{where}）\n"
                 f"备注：{item.get('note') or '无'}\n"
+                f"变体档：{'开（放宽阈值，跳过颜色闸门）' if item.get('variant') else '关'}\n"
                 f"阈值：pHash≤{self.ph_threshold} / dHash≤{self.dh_threshold}\n"
                 f"之后谁发这张图，撤回并禁言 {self._cfg_int('mute_duration', 600)} 秒。"
+            )
+            return
+
+        if sub in ("变体", "variant"):
+            if not is_admin:
+                yield event.plain_result("只有管理员能改变体档。")
+                return
+            if not args:
+                yield event.plain_result(
+                    "用法：/表情包黑名单 变体 <id> [on/off]（不填 on/off 就是切换）"
+                )
+                return
+            item_id = args[0]
+            item = self.store.get(item_id)
+            if not item:
+                yield event.plain_result(f"没找到 {item_id}，用 list 看一下 id。")
+                return
+            if len(args) > 1:
+                new_state = args[1].lower() in (
+                    "on", "1", "true", "yes", "开", "开档"
+                )
+            else:
+                new_state = not item.get("variant")
+            self.store.set_variant(item_id, new_state)
+            effect = (
+                f"放宽 pHash+{self.variant_ph_relax} / dHash+{self.variant_dh_relax}，"
+                "跳过颜色闸门（吃同图换色变体）"
+                if new_state
+                else "回到常规阈值判定"
+            )
+            yield event.plain_result(
+                f"{item_id} 变体档已{'开启' if new_state else '关闭'}：{effect}。"
             )
             return
 
@@ -873,8 +1120,9 @@ class EmojiBanPlugin(Star):
             lines = [f"本群生效的黑名单（共 {len(items)} 条）："]
             for item in items[:30]:
                 scope = "本群专属" if item.get("group") else "全群"
+                tag = " [变体档]" if item.get("variant") else ""
                 lines.append(
-                    f"{item['id']}  命中{item.get('hits') or 0}次  {scope}  "
+                    f"{item['id']}  命中{item.get('hits') or 0}次  {scope}{tag}  "
                     f"{item.get('note') or '无备注'}"
                 )
             if len(items) > 30:
@@ -912,18 +1160,30 @@ class EmojiBanPlugin(Star):
             if not hashes:
                 yield event.plain_result("读不出这张图。")
                 return
-            ph, dh, cs = hashes[0]
-            lines = [f"pHash={ph} dHash={dh} 变体{len(hashes)}个",
-                     f"阈值 ph<={self.ph_threshold} dh<={self.dh_threshold} "
-                     f"颜色<={self.color_threshold}"]
+            ph, dh, cs, rph, rcs = hashes[0][:5]
+            lines = [
+                f"pHash={ph} dHash={dh} 变体{len(hashes)}个 "
+                f"区域pHash={rph} 顶部颜色={rcs}",
+                f"阈值 ph<={self.ph_threshold} dh<={self.dh_threshold} "
+                f"颜色<={self.color_threshold}"
+                f"（变体档放宽 +{self.variant_ph_relax}/+{self.variant_dh_relax}）",
+            ]
             for item in self.store.items:
                 best = min(
-                    (hamming(ph, item_ph), hamming(dh, item_dh),
-                     color_distance(cs, item_cs))
-                    for item_ph, item_dh, item_cs in self.store._pairs_of(item)
+                    (
+                        hamming(ph, p[0]),
+                        hamming(dh, p[1]),
+                        color_distance(cs, p[2]),
+                        hamming(rph, p[3]) if (rph and p[3]) else -1,
+                        color_distance(rcs, p[4]) if (rcs and p[4]) else -1,
+                    )
+                    for p in self.store._pairs_of(item)
                 )
+                tag = " [变体档]" if item.get("variant") else ""
                 lines.append(
-                    f"{item['id']}  ph={best[0]:<3} dh={best[1]:<3} 颜色={best[2]:.3f}"
+                    f"{item['id']}  ph={best[0]:<3} dh={best[1]:<3} "
+                    f"颜色={best[2]:.3f} region={best[3]} "
+                    f"顶部色={best[4] if best[4] >= 0 else '-'}{tag}"
                 )
             yield event.plain_result("\n".join(lines))
             return
@@ -970,6 +1230,8 @@ class EmojiBanPlugin(Star):
             "回复一张图发 /表情包黑名单 add [备注]\n"
             "  把它加入黑名单，之后谁发这张图都会被撤回并禁言\n"
             "/表情包黑名单 add 本群 [备注]   只在当前群生效\n"
+            "/表情包黑名单 add -v [备注]     拉黑并开变体档（吃同图换色变体）\n"
+            "/表情包黑名单 变体 <id> [on/off] 开关某条的变体档\n"
             "/表情包黑名单 del <id>          移除某条\n"
             "/表情包黑名单 list              查看本群生效的条目\n"
             "/表情包黑名单 clear             清空本群专属条目\n"

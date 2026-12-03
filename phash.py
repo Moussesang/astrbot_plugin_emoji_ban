@@ -26,20 +26,65 @@ _SCALE = np.where(_k == 0, np.sqrt(1.0 / _DCT_SIZE), np.sqrt(2.0 / _DCT_SIZE))
 _DCT_MATRIX = (_SCALE * _COS).astype(np.float32)
 
 
-def _open_first_frame(data: bytes) -> Image.Image:
-    """打开图片并统一成 RGB；动图只取第一帧（表情包 GIF 首帧最有辨识度）。"""
-    img = Image.open(io.BytesIO(data))
-    try:
-        img.seek(0)
-    except Exception:
-        pass
-    # 透明背景铺白，避免 RGBA 转 RGB 时黑色底导致哈希漂移
+# 动图最多采样多少帧：再多收益急剧下降，解码时间却线性涨
+_MAX_FRAMES = 5
+
+
+def _to_rgb(img: Image.Image) -> Image.Image:
+    """统一成 RGB；透明背景铺白，避免 RGBA 转 RGB 时黑色底导致哈希漂移。"""
     if img.mode in ("RGBA", "LA", "P"):
         rgba = img.convert("RGBA")
         background = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
         background.alpha_composite(rgba)
         return background.convert("RGB")
     return img.convert("RGB")
+
+
+def _open_first_frame(data: bytes) -> Image.Image:
+    """打开图片并统一成 RGB；动图取第一帧。"""
+    img = Image.open(io.BytesIO(data))
+    try:
+        img.seek(0)
+    except Exception:
+        pass
+    return _to_rgb(img)
+
+
+def _frame_images(data: bytes, max_frames: int = _MAX_FRAMES) -> List[Image.Image]:
+    """把图片拆成 RGB 帧列表：动图均匀采样最多 max_frames 帧（首帧必有），静态图单帧。
+
+    转发链路上的 GIF 常被压掉若干帧，只认首帧会漏掉「首帧一样、后面不一样」
+    或反过来的变体；均匀采样首/中/尾后，任意一帧像就算命中。
+    """
+    try:
+        img = Image.open(io.BytesIO(data))
+    except Exception:
+        return []
+    try:
+        total = int(getattr(img, "n_frames", 1) or 1)
+    except Exception:
+        total = 1
+    if total <= 1:
+        try:
+            return [_to_rgb(img)]
+        except Exception:
+            return []
+    frames: List[Image.Image] = []
+    count = min(max(1, max_frames), total)
+    if count >= total:
+        indexes = list(range(total))
+    else:
+        # 均匀取 count 帧，含首尾：i*(total-1)/(count-1) 四舍五入
+        indexes = sorted({
+            int(round(i * (total - 1) / (count - 1))) for i in range(count)
+        })
+    for idx in indexes:
+        try:
+            img.seek(idx)
+            frames.append(_to_rgb(img))
+        except Exception:
+            continue
+    return frames
 
 
 def _trim_uniform_border(img: Image.Image) -> Image.Image:
@@ -138,6 +183,55 @@ def dhash_from_image(img: Image.Image) -> int:
     return _bits_to_int(pixels[:, 1:] > pixels[:, :-1])
 
 
+def region_phash_from_image(img: Image.Image, top_ratio: float = 0.70) -> Optional[int]:
+    """取画面上部 top_ratio 区域再算 pHash，专治「原图没变、底部被加了字幕」。
+
+    字幕/贴条几乎总压在画面底部：整图 pHash 会被带偏一截，但上 70% 画面
+    和原图几乎一致。比对时要求整图 pHash 在放宽阈值内、且区域哈希也在
+    阈值内，两边都像才判同一张图。返回 None 表示区域太小没法算。
+    """
+    try:
+        w, h = img.size
+        if h < 24:
+            return None
+        height = max(8, int(h * top_ratio))
+        return phash_from_image(img.crop((0, 0, w, height)))
+    except Exception:
+        return None
+
+
+def _quad(img: Image.Image) -> Tuple[int, ...]:
+    """一帧画面的完整指纹：
+
+    (整图 pHash, dHash, 颜色指纹, 上 70% 区域 pHash, 顶部区域颜色指纹,
+     平均饱和度 gsat)
+
+    第 5 位 rcs 是「上 70% 区域（不裁边）的颜色指纹」，取景和区域
+    pHash 完全一致。字幕贴条加在底部时它纹丝不动（同一张图距离
+    <=0.01），换色的图整块都变（>=0.05）——区域比对拿它当颜色
+    证据，解决「全图颜色指纹先裁边、字幕图裁边取景会漂移」的问题。
+    区域哈希算不出来（区域太小）时后两位记 0，比对端把 0 当
+    「未知」跳过。
+    """
+    region = region_phash_from_image(img)
+    rcs = 0
+    if region is not None:
+        try:
+            w, h = img.size
+            height = max(8, int(h * 0.70))
+            rcs = color_signature(img.crop((0, 0, w, height)), crop=False)
+        except Exception:
+            rcs = 0
+    return (
+        phash_from_image(img),
+        dhash_from_image(img),
+        color_signature(img),
+        region if region is not None else 0,
+        rcs,
+        saturation_scalar(img),
+    )
+
+
 def hashes_from_bytes(data: bytes) -> Optional[Tuple[int, int]]:
     """返回 (pHash, dHash)；无法解码时返回 None。"""
     if not data:
@@ -170,7 +264,7 @@ def _content_crop(img: Image.Image) -> Image.Image:
     return base.crop((dx, dy, w - dx, h - dy))
 
 
-def color_signature(img: Image.Image, grid: int = 4) -> int:
+def color_signature(img: Image.Image, grid: int = 4, crop: bool = True) -> int:
     """颜色指纹：缩成 grid x grid 小块，每块平均 RGB 量化后打包进一个整数。
 
     只用 pHash 时，「同一套模板换个颜色」和「同一张图」几乎无法区分
@@ -179,8 +273,14 @@ def color_signature(img: Image.Image, grid: int = 4) -> int:
     换色 >= 0.065。所以拿它当第二道闸门。
 
     4x4x3 = 48 个分量，每分量 5 比特（32 级），共 240 位。
+
+    crop=False 时跳过裁边，直接对传入画面取色——给「顶部区域颜色
+    指纹」用：区域取景必须和 region_phash_from_image 完全一致（都是
+    原图不裁边上 70%），否则两边取景框不同，距离全是噪声。整图颜色
+    指纹仍然裁边（crop=True 默认），保持原有行为。
     """
-    small = _content_crop(img).resize((grid, grid), Image.BOX)
+    base = _content_crop(img) if crop else img.convert("RGB")
+    small = base.resize((grid, grid), Image.BOX)
     arr = np.asarray(small, dtype=np.float32) / 255.0
     packed = 0
     for value in arr.reshape(-1):
@@ -201,33 +301,77 @@ def color_distance(a: int, b: int) -> float:
     return total / 48.0 / 31.0
 
 
-def hash_variants(data: bytes) -> List[Tuple[int, int, int]]:
-    """一张图的多种指纹：(pHash, dHash, colorSig)。
+GRAY_SAT = 0.05
+"""平均饱和度低于该值视作灰度图（黑白表情、灰度滤镜转灰）。"""
 
-    原样算一遍，再把去掉纯色画布后的版本算一遍——这样「原图被人贴到
-    白底大画布上再转发」和「反过来」都能认出来，又不会因为强行裁边
-    让普通图片的指纹漂移。
-    无法解码时返回空列表。
+
+def saturation_scalar(img: Image.Image) -> float:
+    """平均饱和度标量 0~1：逐像素 RGB 三通道极差的均值 / 255。
+
+    存进指纹组第 6 位，比对端用它判断「颜色证据是否可信」：
+    灰度图（黑白表情包、QQ 灰度滤镜转灰）没有颜色可换，颜色
+    闸门对它只会误杀同一张图的灰度变体。彩色图通常 >0.1，
+    灰度图（含 JPEG 色度残影）通常 <0.03。
+    """
+    try:
+        small = img.convert("RGB").resize((32, 32), Image.BOX)
+        arr = np.asarray(small, dtype=np.int16)
+        spread = arr.max(axis=2) - arr.min(axis=2)
+        return round(float(spread.mean()) / 255.0, 4)
+    except Exception:
+        return 0.0
+
+
+def color_distance_top(a: int, b: int, keep: int = 36) -> float:
+    """只比颜色指纹的顶部 keep 个分量（默认 36 = 4x4 网格的上 3 行）。
+
+    给「区域哈希」配套用：字幕/贴条加在底部时，全图颜色差会被底部
+    几块拉爆（实测一条 8px 白条就能拉到 0.3+），但它对顶部 3 行
+    几乎没影响（<=0.003）。换色的图所有块都变，顶部照样超标，
+    所以顶部颜色差能同时放行「原图加字幕」、拦住「同图换色」。
+    """
+    if keep < 1:
+        keep = 1
+    if keep > 48:
+        keep = 48
+    total = 0
+    for index in range(keep):
+        shift = (47 - index) * 5
+        va = (a >> shift) & 31
+        vb = (b >> shift) & 31
+        total += abs(va - vb)
+    return total / float(keep) / 31.0
+
+
+def hash_variants(data: bytes) -> List[Tuple[int, ...]]:
+    """一张图的多种指纹：(pHash, dHash, colorSig, regionPHash, topColorSig, gsat)。
+
+    动图最多采样 5 帧，每帧各算一组（首帧在第一位，作为主指纹）——
+    「同一套动图被截掉中间几帧」也能靠剩下的帧认出来。
+    另外把首帧裁掉纯色画布再算一组：这样「原图被人贴到白底大画布上
+    再转发」和「反过来」都能认出来，又不会因为强行裁边让普通图片
+    的指纹漂移。无法解码时返回空列表。
     """
     if not data:
         return []
-    try:
-        img = _open_first_frame(data)
-    except Exception:
+    frames = _frame_images(data)
+    if not frames:
         return []
 
-    variants: List[Tuple[int, int, int]] = []
-    for candidate in (img, _trim_uniform_border(img)):
+    variants: List[Tuple[int, ...]] = []
+    for frame in frames:
         try:
-            pair = (
-                phash_from_image(candidate),
-                dhash_from_image(candidate),
-                color_signature(candidate),
-            )
+            quad = _quad(frame)
         except Exception:
             continue
-        if pair not in variants:
-            variants.append(pair)
+        if quad not in variants:
+            variants.append(quad)
+    try:
+        quad = _quad(_trim_uniform_border(frames[0]))
+        if quad not in variants:
+            variants.append(quad)
+    except Exception:
+        pass
     return variants
 
 

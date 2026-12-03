@@ -103,6 +103,10 @@
   .tag.grp { background: rgba(53,196,106,.16); color: var(--ok); }
   .tag.ocr { background: rgba(240,165,62,.16); color: var(--warn); }
   .tag.hash { background: rgba(139,147,167,.18); color: var(--muted); }
+  .tag.variant { background: rgba(186,104,240,.18); color: #ba68f0; }
+  .tag.gray { background: rgba(64,182,255,.16); color: #40b6ff; }
+  .tag.clip { background: rgba(53,196,106,.16); color: var(--ok); }
+  .tag.ttext { background: rgba(255,107,157,.16); color: #ff6b9d; }
   .acts { display: flex; flex-direction: column; gap: 6px; justify-content: center; }
 
   .empty { padding: 40px; text-align: center; color: var(--muted); }
@@ -272,6 +276,38 @@
         <button class="primary" id="s-save">保存</button>
       </div>
       <div class="sub" style="margin-top:10px">待审模式打开后，命中只入队不撤回不禁言，到「待审」页确认才真的动手。</div>
+      <div class="row" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line)">
+        <label style="display:flex;gap:8px;align-items:center;min-width:220px" title="对图片顶部 70% 单独算 pHash，专治原图加字幕/贴条">
+          <input type="checkbox" id="s-region" /> 区域哈希（防加字幕）
+        </label>
+        <label style="display:flex;gap:8px;align-items:center;min-width:220px" title="差一点没够阈值的图转待审，确认后并进原条目">
+          <input type="checkbox" id="s-gray" /> 灰区自学习
+        </label>
+        <label style="display:flex;gap:8px;align-items:center;min-width:220px" title="同图不同滤镜调色也能命中；代价是恶意换色绕过也会被拦">
+          <input type="checkbox" id="s-nocg" /> 跳过颜色闸门（放滤镜）
+        </label>
+        <label style="display:flex;gap:8px;align-items:center;min-width:220px" title="需要同时开 OCR 认字">
+          <input type="checkbox" id="s-ttext" /> 文本指纹（防换字）
+        </label>
+        <label style="display:flex;gap:8px;align-items:center;min-width:220px" title="本地 CLIP 模型，吃大改图/换风格，首次开启会下载模型">
+          <input type="checkbox" id="s-clip" /> CLIP 语义指纹
+        </label>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <label style="display:flex;gap:8px;align-items:center" title="变体档条目判定阈值 = 普通阈值 + 放宽量">
+          变体档 pHash 放宽 <input type="number" id="s-vph" min="0" max="24" style="width:70px" />
+        </label>
+        <label style="display:flex;gap:8px;align-items:center">
+          变体档 dHash 放宽 <input type="number" id="s-vdh" min="0" max="28" style="width:70px" />
+        </label>
+        <label style="display:flex;gap:8px;align-items:center" title="区域哈希允许的最大汉明距离">
+          区域 pHash 阈值 <input type="number" id="s-rph" min="0" max="24" style="width:70px" />
+        </label>
+        <label style="display:flex;gap:8px;align-items:center">
+          OCR 文本相似度 <input type="number" id="s-tsim" min="0.5" max="1" step="0.01" style="width:80px" />
+        </label>
+      </div>
+      <div class="sub" style="margin-top:10px">变体档是按条目开的开关：黑名单里某条打开后，匹配阈值会放宽，专门吃同一张图的轻微变体。列表里直接切换。</div>
     </div>
   </section>
 
@@ -407,6 +443,9 @@
         var scopeTag = it.scope === "all"
           ? '<span class="tag all">全局</span>'
           : '<span class="tag grp">' + esc(it.group_name || ("群 " + it.group)) + "</span>";
+        if (it.variant) scopeTag += '<span class="tag variant">变体档</span>';
+        if (it.has_text) scopeTag += '<span class="tag ttext">认字</span>';
+        if (it.has_clip) scopeTag += '<span class="tag clip">语义</span>';
         var thumb = it.thumb
           ? '<div class="thumb" data-thumb="' + esc(it.id) + '">…</div>'
           : '<div class="thumb">无图</div>';
@@ -417,7 +456,10 @@
               "<code>" + esc(it.id) + "</code> · 命中 " + it.hits + " 次" +
               " · " + fmtTime(it.created_at) + "（" + dayAgo(it.created_at) + "）</div>" +
           "</div>" +
-          '<div class="acts"><button class="danger ghost" data-del="' + esc(it.id) + '">移出</button></div>' +
+          '<div class="acts">' +
+            '<button class="ghost" data-variant="' + esc(it.id) + '">' + (it.variant ? "关变体档" : "开变体档") + "</button>" +
+            '<button class="danger ghost" data-del="' + esc(it.id) + '">移出</button>' +
+          "</div>" +
         "</div>";
       }).join("");
       // 缩略图异步补：一次拿一张，失败就显示「无图」
@@ -446,9 +488,16 @@
         return;
       }
       box.innerHTML = d.items.map(function (it) {
-        var kind = it.kind === "ocr"
-          ? '<span class="tag ocr">认字</span>'
-          : '<span class="tag hash">认图</span>';
+        var kindMap = {
+          ocr: '<span class="tag ocr">认字</span>',
+          hash: '<span class="tag hash">认图</span>',
+          variant_gray: '<span class="tag gray">疑似变体</span>',
+          ocr_text: '<span class="tag ttext">换字</span>',
+          clip: '<span class="tag clip">语义</span>'
+        };
+        var kind = kindMap[it.kind] || kindMap.hash;
+        // 灰区/换字是「并进原条目」，按钮文案区分一下
+        var okLabel = (it.kind === "variant_gray" || it.kind === "ocr_text") ? "确认并入" : "确认拉黑";
         var who = it.group_name || ("群 " + it.group);
         var ev = it.evidence
           ? '<div class="meta">证据：' + esc(String(it.evidence).slice(0, 160)) + "</div>"
@@ -463,7 +512,7 @@
               fmtTime(it.created_at) + "</div>" + ev +
           "</div>" +
           '<div class="acts">' +
-            '<button class="primary" data-ok="' + esc(it.id) + '">确认拉黑</button>' +
+            '<button class="primary" data-ok="' + esc(it.id) + '">' + okLabel + "</button>" +
             '<button class="ghost" data-pass="' + esc(it.id) + '">放行</button>' +
           "</div>" +
         "</div>";
@@ -486,6 +535,15 @@
       $("s-ocr").checked = !!s.ocr_enabled;
       $("s-mute").value = s.mute_duration;
       $("s-review").value = s.review_mode === "on" ? "on" : "off";
+      $("s-region").checked = !!s.region_hash_enabled;
+      $("s-gray").checked = !!s.variant_gray_collect;
+      $("s-nocg").checked = !!s.skip_color_gate;
+      $("s-ttext").checked = !!s.ocr_text_fingerprint;
+      $("s-clip").checked = !!s.clip_enabled;
+      $("s-vph").value = s.variant_ph_relax;
+      $("s-vdh").value = s.variant_dh_relax;
+      $("s-rph").value = s.region_ph_relax;
+      $("s-tsim").value = s.ocr_text_similarity;
     }).catch(fail);
   }
 
@@ -535,8 +593,19 @@
     }
   });
 
-  // 移出黑名单
+  // 移出黑名单 + 切换变体档
   $("list").addEventListener("click", function (ev) {
+    var vBtn = ev.target.closest("[data-variant]");
+    if (vBtn) {
+      var vid = vBtn.getAttribute("data-variant");
+      var turningOn = vBtn.textContent.indexOf("关") === -1;
+      vBtn.disabled = true;
+      V.apiPost("add/meta", { id: vid, variant: turningOn }).then(function () {
+        toast(turningOn ? "已开变体档：这张图的轻微改图也会被拦" : "已关变体档");
+        loadList();
+      }).catch(function (e) { vBtn.disabled = false; fail(e); });
+      return;
+    }
     var btn = ev.target.closest("[data-del]");
     if (!btn) return;
     var id = btn.getAttribute("data-del");
@@ -721,7 +790,16 @@
       notify_on_hit: $("s-notify").checked,
       ocr_enabled: $("s-ocr").checked,
       mute_duration: parseInt($("s-mute").value, 10) || 0,
-      review_mode: $("s-review").value
+      review_mode: $("s-review").value,
+      region_hash_enabled: $("s-region").checked,
+      variant_gray_collect: $("s-gray").checked,
+      skip_color_gate: $("s-nocg").checked,
+      ocr_text_fingerprint: $("s-ttext").checked,
+      clip_enabled: $("s-clip").checked,
+      variant_ph_relax: parseInt($("s-vph").value, 10) || 0,
+      variant_dh_relax: parseInt($("s-vdh").value, 10) || 0,
+      region_ph_relax: parseInt($("s-rph").value, 10) || 0,
+      ocr_text_similarity: parseFloat($("s-tsim").value) || 0.85
     }).then(function (r) {
       toast(r && r.saved ? "已保存并写入配置" : "已改，但没落盘（重启会还原）", !(r && r.saved));
       loadOverview();

@@ -309,6 +309,10 @@ class WebPanel:
         item = self.plugin.store.set_meta(item_id, note=note, group=group)
         if not item:
             return _fail("条目不存在，可能已经被删了", status_code=404)
+        variant = body.get("variant")
+        if variant is not None:
+            self.plugin.store.set_variant(item_id, bool(variant))
+            item = self.plugin.store.get(item_id) or item
         logger.info(
             f"[表情包黑名单] 面板设置 {item_id}：群={group or '全部'} 备注={note or '（空）'}"
         )
@@ -334,6 +338,8 @@ class WebPanel:
                 "reason": item.get("reason") or "",
                 "evidence": item.get("evidence") or "",
                 "hits": item.get("hits") or [],
+                "item_id": item.get("item_id") or "",
+                "sha": item.get("sha") or "",
                 "thumb": bool(item.get("thumb")),
                 "created_at": int(item.get("created_at") or 0),
             })
@@ -381,6 +387,40 @@ class WebPanel:
             queue.pop(rid)
             return _ok({"review": rid, "added": None, "note": "这条没有图也读不出指纹，已直接放行"})
 
+        # 变体自学习：灰区待审确认后不新建条目，把这张图的指纹并进
+        # 原条目的 alt 列表，下次命中走常规判定；文本指纹确认后把
+        # OCR 文字存回原条目，吃同模板换字的图。
+        kind = str(item.get("kind") or "hash")
+        target_id = str(item.get("item_id") or "").strip()
+        if kind in ("variant_gray", "ocr_text") and target_id:
+            target = self.plugin.store.get(target_id)
+            if target is not None:
+                if kind == "variant_gray":
+                    self.plugin.store.append_alt(
+                        target_id, [tuple(h) for h in hashes]
+                    )
+                else:
+                    self.plugin.store.set_text(
+                        target_id, str(item.get("evidence") or "")
+                    )
+                path = queue.thumb_path(item)
+                if path:
+                    try:
+                        if not target.get("thumb"):
+                            self.plugin.store.set_thumb(
+                                target_id, path.read_bytes()
+                            )
+                    except Exception:
+                        pass
+                entry = self.plugin.store.get(target_id) or target
+                queue.pop(rid)
+                punished = await self.plugin.punish_pending(item, entry)
+                names = await self._group_map([group] if group else [])
+                logger.info(
+                    f"[表情包黑名单] 待审并入原条目 {target_id}（原 {rid}，kind={kind}）"
+                )
+                return _ok({"item": _item_from(entry, names), "punished": punished, "merged": True})
+
         entry = self.plugin.store.add(
             [tuple(h) for h in hashes],
             note=note,
@@ -427,6 +467,12 @@ class WebPanel:
         if kind == "ocr":
             hits = "、".join(item.get("hits") or [])
             return f"OCR 命中：{hits}" if hits else "OCR 命中"
+        if kind == "ocr_text":
+            return "文本指纹命中"
+        if kind == "variant_gray":
+            return "灰区确认变体"
+        if kind == "clip":
+            return "CLIP 语义命中"
         return "待审确认拉黑"
 
     # ================================================================ 设置
@@ -440,6 +486,19 @@ class WebPanel:
             "ocr_enabled": self.plugin._cfg_bool("ocr_enabled", False),
             "phash_threshold": self.plugin.ph_threshold,
             "dhash_threshold": self.plugin.dh_threshold,
+            "variant_ph_relax": self.plugin.variant_ph_relax,
+            "variant_dh_relax": self.plugin.variant_dh_relax,
+            "region_hash_enabled": self.plugin.region_hash_enabled,
+            "region_ph_relax": self.plugin.region_ph_relax,
+            "region_color_mult": self.plugin.region_color_mult,
+            "variant_gray_collect": self.plugin.gray_collect,
+            "variant_gray_ph": self.plugin.gray_ph,
+            "variant_gray_dh": self.plugin.gray_dh,
+            "variant_gray_color_mult": self.plugin.gray_color_mult,
+            "ocr_text_fingerprint": self.plugin.text_fingerprint,
+            "ocr_text_similarity": self.plugin.text_similarity,
+            "clip_enabled": self.plugin._cfg_bool("clip_enabled", False),
+            "skip_color_gate": self.plugin.color_gate_enabled,
         }
         return _ok(cfg)
 
@@ -472,13 +531,43 @@ class WebPanel:
         allowed = {
             "enabled", "recall_enabled", "mute_duration",
             "notify_on_hit", "review_mode", "ocr_enabled",
+            "variant_ph_relax", "variant_dh_relax",
+            "region_hash_enabled", "region_ph_relax", "region_color_mult",
+            "variant_gray_collect", "variant_gray_ph",
+            "variant_gray_dh", "variant_gray_color_mult",
+            "ocr_text_fingerprint", "ocr_text_similarity",
+            "clip_enabled", "skip_color_gate",
+        }
+        int_keys = {
+            "variant_ph_relax": (0, 24, 6),
+            "variant_dh_relax": (0, 28, 4),
+            "region_ph_relax": (0, 24, 6),
+            "variant_gray_ph": (0, 24, 6),
+            "variant_gray_dh": (0, 28, 4),
+        }
+        float_keys = {
+            "region_color_mult": (1.0, 10.0, 2.0),
+            "variant_gray_color_mult": (1.0, 10.0, 3.0),
+            "ocr_text_similarity": (0.5, 1.0, 0.85),
         }
         changed = {}
         for key, value in body.items():
             if key not in allowed:
                 continue
-            if key in ("enabled", "recall_enabled", "notify_on_hit", "ocr_enabled"):
+            if key in ("enabled", "recall_enabled", "notify_on_hit", "ocr_enabled",
+                       "region_hash_enabled", "variant_gray_collect",
+                       "ocr_text_fingerprint", "clip_enabled",
+                       "skip_color_gate"):
                 value = bool(value)
+            elif key in int_keys:
+                lo, hi, _ = int_keys[key]
+                value = max(lo, min(hi, _int_param(value, _)))
+            elif key in float_keys:
+                lo, hi, _ = float_keys[key]
+                try:
+                    value = max(lo, min(hi, float(value)))
+                except (TypeError, ValueError):
+                    continue
             elif key == "mute_duration":
                 value = max(0, min(30 * 86400, _int_param(value, 600)))
             elif key == "review_mode":
@@ -524,4 +613,7 @@ def _item_from(item: Dict, group_names: Dict[str, str]) -> Dict:
         "created_at": int(item.get("created_at") or 0),
         "hits": int(item.get("hits") or 0),
         "thumb": bool(item.get("thumb")),
+        "variant": bool(item.get("variant")),
+        "has_text": bool(str(item.get("text") or "").strip()),
+        "has_clip": bool(item.get("clip")),
     }

@@ -63,11 +63,18 @@ class ReviewQueue:
         hashes = []
         for group in item.get("hashes") or []:
             try:
-                hashes.append([
+                row = [
                     int(group[0]) & 0xFFFFFFFFFFFFFFFF,
                     int(group[1]) & 0xFFFFFFFFFFFFFFFF,
                     int(group[2]) & ((1 << 240) - 1),
-                ])
+                ]
+                if len(group) > 3 and group[3]:
+                    row.append(int(group[3]) & 0xFFFFFFFFFFFFFFFF)
+                if len(group) > 4 and group[4]:
+                    row.append(int(group[4]) & ((1 << 240) - 1))
+                if len(group) > 5 and group[5]:
+                    row.append(round(float(group[5]), 4))
+                hashes.append(row)
             except Exception:
                 continue
         return {
@@ -81,6 +88,7 @@ class ReviewQueue:
             "hits": [str(h) for h in (item.get("hits") or [])],
             "hashes": hashes,
             "item_id": str(item.get("item_id") or ""),
+            "sha": str(item.get("sha") or ""),
             "thumb": str(item.get("thumb") or ""),
             "created_at": int(item.get("created_at") or 0),
         }
@@ -113,6 +121,10 @@ class ReviewQueue:
                 return item
         return None
 
+    def has_sha(self, sha: str) -> bool:
+        """同一张图（内容摘要相同）已经在待审队列里，就不再重复排队。"""
+        return bool(sha) and any(i.get("sha") == sha for i in self._items)
+
     def thumb_path(self, item: Dict) -> Optional[Path]:
         name = str(item.get("thumb") or "")
         if not name or "/" in name or "\\" in name or ".." in name:
@@ -138,6 +150,7 @@ class ReviewQueue:
         hashes: Optional[list] = None,
         item_id: str = "",
         thumb: Optional[bytes] = None,
+        sha: str = "",
     ) -> Dict:
         """记一条待审。超过上限时丢最旧的，避免被刷屏灌爆。"""
         item = {
@@ -149,8 +162,14 @@ class ReviewQueue:
             "reason": str(reason or ""),
             "evidence": str(evidence or "")[:1200],
             "hits": [str(h) for h in (hits or [])],
-            "hashes": [[int(p[0]), int(p[1]), int(p[2])] for p in (hashes or [])],
+            "hashes": [
+                [int(p[0]), int(p[1]), int(p[2])]
+                + ([int(p[3])] if len(p) > 3 and p[3] else [])
+                + ([int(p[4])] if len(p) > 4 and p[4] else [])
+                for p in (hashes or [])
+            ],
             "item_id": str(item_id or ""),
+            "sha": str(sha or ""),
             "thumb": "",
             "created_at": int(time.time()),
         }

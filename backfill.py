@@ -283,7 +283,8 @@ class BackfillJob:
                     continue
                 for pair in self.plugin.store._pairs_of(item):  # noqa: SLF001
                     item_ph = pair[0]
-                    for ph, _dh, _cs in hashes:
+                    for group in hashes:
+                        ph = group[0]
                         dist = hamming(ph, item_ph)
                         cur = self.state.get("closest")
                         if cur is None or dist < cur.get("distance", 99):
