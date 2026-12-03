@@ -375,6 +375,21 @@ def hash_variants(data: bytes) -> List[Tuple[int, ...]]:
     return variants
 
 
+def flip_group(data: bytes) -> Optional[Tuple[int, ...]]:
+    """首帧水平镜像后的指纹组，用于认「同一张图被镜像转发」。
+
+    pHash/dHash 对镜像完全不友好（DCT 基下结构整个翻转，实测距离
+    27~34），存一份镜像指纹专门兜这一类规避。镜像转发是刻意的
+    规避行为，镜像组匹配按变体档级别放宽，且颜色闸门跳过——
+    镜像+转码/滤镜常把颜色一起动了，颜色证据没有意义。
+    """
+    try:
+        frame = _open_first_frame(data)
+        return _quad(ImageOps.mirror(frame))
+    except Exception:
+        return None
+
+
 def hamming(a: int, b: int) -> int:
     return bin((a ^ b) & 0xFFFFFFFFFFFFFFFF).count("1")
 

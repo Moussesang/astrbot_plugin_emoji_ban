@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional
 from astrbot.api import logger
 from astrbot.api.web import error_response, json_response, request
 
-from .phash import hash_variants, normalize_for_thumb
+from .phash import flip_group, hash_variants, normalize_for_thumb
 
 # 上传图片的大小上限，防止有人往面板里传个大文件把内存撑爆
 MAX_UPLOAD_BYTES = 16 * 1024 * 1024
@@ -280,11 +280,17 @@ class WebPanel:
             return _fail("这张图读不出来（格式不支持或已损坏）")
 
         before = len(self.plugin.store)
+        mirror = None
+        try:
+            mirror = flip_group(data)
+        except Exception:
+            mirror = None
         item = self.plugin.store.add(
             hashes,
             ph_threshold=self.plugin.ph_threshold,
             dh_threshold=self.plugin.dh_threshold,
             color_threshold=self.plugin.color_threshold,
+            mirror=mirror,
         )
         # add() 幂等：命中已有条目就返回那一条，条目数没涨 = 这次是重复
         created = len(self.plugin.store) > before
@@ -421,6 +427,13 @@ class WebPanel:
                 )
                 return _ok({"item": _item_from(entry, names), "punished": punished, "merged": True})
 
+        mirror = None
+        try:
+            mp = queue.thumb_path(item)
+            if mp:
+                mirror = flip_group(mp.read_bytes())
+        except Exception:
+            mirror = None
         entry = self.plugin.store.add(
             [tuple(h) for h in hashes],
             note=note,
@@ -428,6 +441,7 @@ class WebPanel:
             ph_threshold=self.plugin.ph_threshold,
             dh_threshold=self.plugin.dh_threshold,
             color_threshold=self.plugin.color_threshold,
+            mirror=mirror,
         )
         path = queue.thumb_path(item)
         if path:

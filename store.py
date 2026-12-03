@@ -115,6 +115,7 @@ class BlacklistStore:
         self._dirty = False
         self._load()
         self._migrate_gsat()
+        self._migrate_mirror()
 
     # ---------------------------------------------------------------- 读写
     def _load(self) -> None:
@@ -221,6 +222,35 @@ class BlacklistStore:
         if changed:
             self._save()
 
+    def _migrate_mirror(self) -> None:
+        """旧条目没有镜像指纹：从缩略图补算（一次性懒迁移）。
+
+        缩略图是原图的等比缩略，镜像指纹和原图完全等价。
+        flip_group 不可用时静默跳过，条目保持无 mirror 字段，
+        下次加载再试。
+        """
+        if all("mirror" in item for item in self._items):
+            return
+        try:
+            from .phash import flip_group
+        except Exception:
+            return
+        changed = False
+        for item in self._items:
+            if "mirror" in item:
+                continue
+            path = self.thumb_path(item)
+            if not path:
+                continue
+            try:
+                mg = flip_group(path.read_bytes())
+            except Exception:
+                continue
+            item["mirror"] = [list(mg)] if mg else []
+            changed = True
+        if changed:
+            self._save()
+
     def _save(self) -> bool:
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -263,6 +293,20 @@ class BlacklistStore:
             gsat = pair[5] if len(pair) > 5 else None
             pairs.append((pair[0], pair[1], cs or 0, rph or 0, rcs or 0, gsat))
         return pairs
+
+    def _all_pairs(self, item: Dict) -> List[Tuple[tuple, bool]]:
+        """[(指纹组, 是否镜像组), ...]：主指纹+alt 为常规组，
+        item["mirror"] 里的组带镜像标记，比对端走单独的镜像规则。"""
+        out = [(g, False) for g in self._pairs_of(item)]
+        for pair in item.get("mirror") or []:
+            if not isinstance(pair, (list, tuple)) or len(pair) < 2:
+                continue
+            cs = pair[2] if len(pair) > 2 else 0
+            rph = pair[3] if len(pair) > 3 else 0
+            rcs = pair[4] if len(pair) > 4 else 0
+            gsat = pair[5] if len(pair) > 5 else None
+            out.append(((pair[0], pair[1], cs or 0, rph or 0, rcs or 0, gsat), True))
+        return out
 
     @staticmethod
     def _as_quads(hashes) -> List[tuple]:
@@ -314,9 +358,12 @@ class BlacklistStore:
                      且跳过颜色闸门（专治同一张图换色/换表情）；
           region  —— 「原图加了底部字幕」：整图 pHash 在放宽阈值内，
                      且上 70% 区域哈希在常规阈值内，颜色最多放宽
-                     region_color_mult 倍。
-        多种类型都命中时按 exact > variant > region 取优先级最高、
-        pHash 距离最小的那条。
+                     region_color_mult 倍；
+          mirror  —— 「同一张图被水平镜像转发」：条目存了镜像指纹组，
+                     阈值放宽 variant_*_relax 且跳过颜色闸门（镜像+转码
+                     常把颜色一起动了，颜色证据没有意义）。
+        多种类型都命中时按 exact > variant > mirror > region 取
+        优先级最高、pHash 距离最小的那条。
 
         mode="strict" 时退回旧行为（只有 exact），供 add 幂等查重用：
         新增条目不该被「变体/区域」这类宽松规则吞掉，否则换个相近的
@@ -336,12 +383,16 @@ class BlacklistStore:
                 continue
             item_variant = bool(item.get("variant")) and not strict
             max_ph = ph_threshold + (variant_ph_relax if item_variant else 0)
+            if not strict and (item_variant or item.get("mirror")):
+                # 镜像组和变体档一样按 variant_*_relax 放宽，预过滤
+                # 不能把镜像命中的 pHash 距离截掉。
+                max_ph = max(max_ph, ph_threshold + variant_ph_relax)
             if not strict and region_enabled:
                 # region 兜底要放宽到 ph_threshold + region_ph_relax，
                 # 提前过滤不能被变体档的上限（8）提前截断，否则字幕图
                 # （ph 距常在 8~14 之间）根本走不到区域判定。
                 max_ph = max(max_ph, ph_threshold + region_ph_relax)
-            for group in self._pairs_of(item):
+            for group, is_mirror in self._all_pairs(item):
                 iph, idh, ics = group[0], group[1], group[2]
                 irph = group[3] if len(group) > 3 else 0
                 ircs = group[4] if len(group) > 4 else 0
@@ -355,6 +406,17 @@ class BlacklistStore:
                     if ph_d > max_ph:
                         continue
                     dh_d = hamming(dh, idh)
+                    if is_mirror:
+                        # 镜像是刻意的规避行为：走变体档级别的放宽，且
+                        # 颜色闸门直接跳过（镜像+转码/滤镜实测颜色差
+                        # 0.119，远超闸门，但结构是对得上的）。
+                        if (not strict
+                                and ph_d <= ph_threshold + variant_ph_relax
+                                and dh_d <= dh_threshold + variant_dh_relax):
+                            cand = (2, ph_d, item, "mirror")
+                            if best is None or (cand[0], cand[1]) < (best[0], best[1]):
+                                best = cand
+                        continue  # 镜像组不参与 exact/region 判定
                     if color_gate_enabled:
                         gated = ics and cs and color_distance(cs, ics) > color_threshold
                     else:
@@ -400,7 +462,7 @@ class BlacklistStore:
                             and ph_d <= ph_threshold + region_ph_relax
                             and hamming(rph, irph) <= ph_threshold
                             and color_ok):
-                        cand = (2, ph_d, item, "region")
+                        cand = (3, ph_d, item, "region")
                         if best is None or (cand[0], cand[1]) < (best[0], best[1]):
                             best = cand
         if best is None:
@@ -461,7 +523,7 @@ class BlacklistStore:
             item_group = item.get("group") or ""
             if item_group and item_group != gid:
                 continue
-            for group in self._pairs_of(item):
+            for group, is_mirror in self._all_pairs(item):
                 iph, idh, ics = group[0], group[1], group[2]
                 irph = group[3] if len(group) > 3 else 0
                 igs = group[5] if len(group) > 5 else None
@@ -476,7 +538,11 @@ class BlacklistStore:
                     if dh_d > dh_threshold + relax_dh:
                         continue
                     color_d = color_distance(cs, ics) if (ics and cs) else None
-                    if color_d is not None and _color_evidence_unreliable(qgs, igs):
+                    if is_mirror:
+                        # 镜像组颜色证据没有意义（镜像+转码/滤镜把颜色
+                        # 一起动了），灰区也跳过颜色判据。
+                        color_d = None
+                    elif color_d is not None and _color_evidence_unreliable(qgs, igs):
                         color_d = None  # 灰度侧颜色证据不可信，忽略
                     if color_gate_enabled and color_d is not None \
                             and color_d > color_threshold * color_mult:
@@ -520,6 +586,7 @@ class BlacklistStore:
         variant: bool = False,
         text: str = "",
         clip=None,
+        mirror=None,
     ) -> Dict:
         """加入黑名单；若已存在同一张图则直接返回旧条目（幂等）。
 
@@ -528,7 +595,9 @@ class BlacklistStore:
         主指纹。第 5 位「顶部区域颜色」存进条目的 rcs 字段，供区域
         比对当颜色证据。
         variant=True 给条目开变体档；text 存图内文字指纹；clip 存语义
-        向量。幂等查重走严格规则，避免宽松规则把相近的新图吞掉。
+        向量；mirror 存这组图的水平镜像指纹（phash.flip_group 的返回
+        值），命中类型 mirror 专门认「同一张图被镜像转发」。幂等查重
+        走严格规则，避免宽松规则把相近的新图吞掉。
         """
         if not hashes:
             raise ValueError("hashes 不能为空")
@@ -547,6 +616,11 @@ class BlacklistStore:
             clip_vec = [float(v) for v in (clip or [])]
         except Exception:
             clip_vec = []
+        mirror_groups: List[list] = []
+        if mirror:
+            mquads = self._as_quads([mirror])
+            if mquads:
+                mirror_groups = [list(mquads[0])]
         item = {
             "id": self.new_id(),
             "ph": ph & _MASK64,
@@ -559,6 +633,7 @@ class BlacklistStore:
             "variant": bool(variant),
             "text": str(text or "")[:500],
             "clip": clip_vec,
+            "mirror": mirror_groups,
             "note": note or "",
             "group": str(group or ""),
             "created_at": int(time.time()),

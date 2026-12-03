@@ -79,7 +79,13 @@ from .group_admin import GroupAdmin
 from .escalation import MuteEscalator
 from .ocr import VisionOCR, guess_image_kind
 from .clipvec import ClipEncoder
-from .phash import color_distance, hamming, hash_variants, normalize_for_thumb
+from .phash import (
+    color_distance,
+    flip_group,
+    hamming,
+    hash_variants,
+    normalize_for_thumb,
+)
 from .backfill import BackfillJob
 from .review import ReviewQueue
 from .store import BlacklistStore
@@ -109,7 +115,7 @@ def _get_data_dir() -> Path:
     name=PLUGIN_NAME,
     author="work",
     desc="认图（感知哈希）+ 认字（大模型 OCR）两路拦违规图，另附整套群管指令与 Web 管理面板，不依赖其他插件",
-    version="1.3.4",
+    version="1.3.5",
     repo="",
 )
 class EmojiBanPlugin(Star):
@@ -813,6 +819,7 @@ class EmojiBanPlugin(Star):
                         "exact": "命中黑名单",
                         "variant": "命中黑名单（变体档）",
                         "region": "命中黑名单（区域哈希：疑似原图加了字幕/贴条）",
+                        "mirror": "命中黑名单（镜像：同一张图被左右翻转转发）",
                     }[kind]
                     # 老条目（加缩略图功能之前入库的）thumb 是空串，磁盘上也没原图，
                     # 只能等这张图再次出现时顺手补一张。补不上就算了，不影响拦截。
@@ -1060,6 +1067,12 @@ class EmojiBanPlugin(Star):
                     clip_vec = await asyncio.to_thread(self.clip.embed, analysis[0])
                 except Exception:
                     clip_vec = None
+            # 镜像指纹：镜像转发是常见规避，顺手把镜像版也存上
+            mirror = None
+            try:
+                mirror = await asyncio.to_thread(flip_group, analysis[0])
+            except Exception:
+                mirror = None
             item = self.store.add(
                 hashes,
                 note=note,
@@ -1070,6 +1083,7 @@ class EmojiBanPlugin(Star):
                 variant=want_variant,
                 text=ocr_text,
                 clip=clip_vec,
+                mirror=mirror,
             )
             # 顺手存一张缩略图，后台面板列表里能直接看到是什么图
             try:
