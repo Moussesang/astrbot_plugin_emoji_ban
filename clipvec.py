@@ -27,11 +27,7 @@ from typing import Callable, Dict, Optional
 
 import numpy as np
 
-try:  # 离线单测环境没有 astrbot 包，退到标准 logging
-    from astrbot.api import logger
-except Exception:
-    import logging
-    logger = logging.getLogger("astrbot_plugin_emoji_ban")
+from astrbot.api import logger  # noqa: E402  日志必须且只能从 astrbot.api 导入
 
 try:
     from PIL import Image

@@ -15,7 +15,7 @@ desc: >-
   OCR、群管、OneBot 调用层全部自带实现，不 import 任何外部插件，装这一个就够。
   已知限制：QQ 商城表情（mface）在 AstrBot 适配器层就被丢弃，本插件只能覆盖以图片
   形式发送的表情包；OneBot 的 delete_msg 只能撤回约两分钟内的消息。
-version: v1.3.3
+version: v1.3.4
 author: work
 astrbot_version: ">=4.16.0"
 support_platforms:

@@ -109,7 +109,7 @@ def _get_data_dir() -> Path:
     name=PLUGIN_NAME,
     author="work",
     desc="认图（感知哈希）+ 认字（大模型 OCR）两路拦违规图，另附整套群管指令与 Web 管理面板，不依赖其他插件",
-    version="1.3.3",
+    version="1.3.4",
     repo="",
 )
 class EmojiBanPlugin(Star):
