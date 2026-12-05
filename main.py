@@ -113,10 +113,10 @@ def _get_data_dir() -> Path:
 
 @register(
     name=PLUGIN_NAME,
-    author="work",
+    author="Moussesang",
     desc="认图（感知哈希）+ 认字（大模型 OCR）两路拦违规图，另附整套群管指令与 Web 管理面板，不依赖其他插件",
-    version="1.3.5",
-    repo="",
+    version="1.3.6",
+    repo="https://github.com/Moussesang/astrbot_plugin_emoji_ban",
 )
 class EmojiBanPlugin(Star):
     def __init__(self, context: Context, config=None):

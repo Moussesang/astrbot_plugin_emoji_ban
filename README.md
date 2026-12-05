@@ -1,5 +1,15 @@
 # 表情包黑名单（astrbot_plugin_emoji_ban）
 
+[![version](https://img.shields.io/badge/version-v1.3.6-blue)](https://github.com/Moussesang/astrbot_plugin_emoji_ban)
+[![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16.0-orange)](https://github.com/AstrBotDevs/AstrBot)
+[![platform](https://img.shields.io/badge/platform-aiocqhttp-green)](https://github.com/Moussesang/astrbot_plugin_emoji_ban)
+[![license](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
+
+> 作者：**Moussesang** · 仓库：[Moussesang/astrbot_plugin_emoji_ban](https://github.com/Moussesang/astrbot_plugin_emoji_ban)
+>
+> 本插件为 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 的第三方插件，由 Moussesang 独立开发维护；
+> AstrBot 框架本身由其官方团队开发，版权归原作者所有。
+
 群里的违规图片分两种，本插件两种都管：
 
 - **同一张图反复刷** → 按「图本身」拉黑，谁再发这张图（哪怕被压缩、缩放、转发过、加了白边）就撤回 + 禁言。
@@ -364,6 +374,63 @@ OneBot 的 \`delete_msg\` 只能撤**两分钟内**的消息，更早的会静�
 | Python | 3.10+ |
 
 `support_platforms` 只写了 `aiocqhttp`，因为群管动作全部依赖 OneBot v11 的 action 接口。
+
+## 更新日志
+
+版本号与 `metadata.yaml`、`@register(version=...)` 保持一致；每条对应仓库的一次提交。
+
+### v1.3.6（2026-12-06）
+
+- **署名修正**：`main.py` 的 `@register` 里 `author` 从占位符 `work` 改为 `Moussesang`，`repo` 补回仓库地址；`LICENSE` 版权行同步改为 `Copyright (c) 2026 Moussesang`。
+- README 增加版本徽标、作者与仓库信息、AstrBot 上游框架的出处说明。
+- README 新增本更新日志章节，补齐 v1.2.0 以来每个版本做了什么。
+- `metadata.yaml` 版本号 `v1.3.5` → `v1.3.6`；无功能与配置变更，升级不涉及数据迁移。
+
+### v1.3.5（2026-12-03）
+
+- **镜像识别**：新增 `phash.flip_group`，把图片左右翻转后再算一组指纹存进条目的 `mirror` 字段，专治「同一张图镜像转发」绕过。
+- 老条目自动懒迁移：启动时 `store._migrate_mirror` 按需给历史条目补 `mirror`，有缩略图才补，没缩略图的等补图工具跑完再补。
+- 匹配优先级明确为 **exact > variant > mirror > region**；mirror 命中走变体级放宽阈值并跳过颜色闸门（实测镜像 + 转码/滤镜后颜色差可达 0.119，颜色闸门会误杀）。
+- 严格查重（strict）不受镜像逻辑影响，避免把翻转图当重复条目拒绝入库。
+- 面板待审徽章、处罚理由补上镜像来源（`main.py:822`「命中黑名单（镜像：同一张图被左右翻转转发）」）。
+- 离线单测 65/65 通过。
+
+### v1.3.4（2026-12-03）
+
+- **审核规范调整**：`clipvec.py` 的 logger 统一改为 `from astrbot.api import logger`，删除内置 `logging` 兜底分支，避免插件在市场审核时被判为绕过框架日志。
+- 纯内部改动，行为与配置不变。
+
+### v1.3.3（2026-12-03）
+
+- **禁言累加系统**：新增 `mute_escalate` / `mute_step` / `mute_decay` / `mute_max` 四个配置项。
+- 同一 `(群, 人)` 逐次加重：第一次按 `mute_duration` 基础时长，恢复窗口内再次触发每次加 `mute_step` 级。
+- 安静满一个恢复窗口降 1 级；跨窗口触发不升级；降回 0 级后恢复基础时长；`mute_max` 可设封顶（0 = 不封顶）。
+- 计数只存内存，插件重载即清零，不写盘、不污染黑名单数据。
+- 新增纯逻辑模块 `escalation.py` 与离线单测；管理面板「设置」页接入这四个配置项。
+
+### v1.3.2（2026-12-03）
+
+变体识别整体上线（v1.3 系列首个发布版），解决「同一张图被改一点点就认不出」：
+
+- **GIF 多帧采样**：动图均匀采样最多 5 帧，任一帧命中即算命中。
+- **变体档**：条目可设 `variant`，用更松的 `variant_ph_relax` / `variant_dh_relax` 匹配；指令 `添加 -v`、`变体 <条目ID> [on/off]`。
+- **区域哈希**：对上 70% 区域单独算一组指纹（`region_hash_enabled` / `region_ph_relax` / `region_color_mult`），专治「原图加字幕、贴条、加头图」。
+- **灰区自学习**：差一点没够阈值的图转待审队列，人工确认后并入原条目当新变体（`variant_gray_collect` / `variant_gray_ph` / `variant_gray_dh` / `variant_gray_color_mult`）。
+- **文本指纹**：开 OCR 后把图里文字一起存下来比对，防「同一张图换字重发」（`ocr_text_fingerprint` / `ocr_text_similarity`）。
+- **CLIP 语义指纹**：本地 onnxruntime 推理，默认关闭（`clip_enabled`）。
+- **灰度与滤镜放行**：灰度图饱和度证据失效时自动跳过颜色闸门；另有 `skip_color_gate` 全局开关。
+- 管理面板新增变体档开关、新待审徽章、并入按钮与对应设置项。
+
+### v1.2.0（2026-11-29）
+
+首个公开版本：
+
+- 认图线：pHash + dHash + 颜色指纹三组指纹，汉明距离命中即撤回 + 禁言，抗压缩、缩放、转发、加白边。
+- 认字线：大模型 OCR 读图内文字，按关键词拦截，专治每天换花样的引流刷单图。
+- 视觉指纹为基础版（无变体档/区域哈希/镜像），OCR 与提示词可配。
+- 全套群管指令（禁言/解禁/踢人/全体禁言/改名/头衔/任免管理员/撤回/清屏/禁言列表/成员/公告/精华/群文件/群名），按 QQ 真实权限规则前置校验。
+- Web 管理面板：黑名单分页浏览、缩略图、搜索筛选、逐条/批量移出、上传图手动拉黑、待审队列、翻群历史补缩略图、面板内改参数。
+- 黑名单落盘 `data/plugin_data/astrbot_plugin_emoji_ban/blacklist.json`。
 
 ## 许可
 
