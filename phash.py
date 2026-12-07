@@ -343,23 +343,12 @@ def color_distance_top(a: int, b: int, keep: int = 36) -> float:
     return total / float(keep) / 31.0
 
 
-def hash_variants(data: bytes) -> List[Tuple[int, ...]]:
-    """一张图的多种指纹：(pHash, dHash, colorSig, regionPHash, topColorSig, gsat)。
+def _variants_from_frames(frames: List["Image.Image"]) -> List[Tuple[int, ...]]:
+    """按信息量给帧排序去重，构建指纹组列表（hash/invert 变体共用）。
 
-    动图最多采样 5 帧，每帧各算一组（首帧在第一位，作为主指纹）——
-    「同一套动图被截掉中间几帧」也能靠剩下的帧认出来。
-    另外把首帧裁掉纯色画布再算一组：这样「原图被人贴到白底大画布上
-    再转发」和「反过来」都能认出来，又不会因为强行裁边让普通图片
-    的指纹漂移。无法解码时返回空列表。
+    每帧算分，信息量最高的帧排第一当主指纹：动图首帧常是纯色过场帧，
+    拿它当主指纹会让条目「看谁都像」。首帧再裁掉纯色画布算一组兜底。
     """
-    if not data:
-        return []
-    frames = _frame_images(data)
-    if not frames:
-        return []
-
-    # 每帧算分，信息量最高的帧排第一当主指纹：动图首帧常是纯色过场帧，
-    # 拿它当主指纹会让条目「看谁都像」。
     scored: List[Tuple[float, Tuple[int, ...]]] = []
     for frame in frames:
         try:
@@ -382,6 +371,41 @@ def hash_variants(data: bytes) -> List[Tuple[int, ...]]:
     except Exception:
         pass
     return variants
+
+
+def hash_variants(data: bytes) -> List[Tuple[int, ...]]:
+    """一张图的多种指纹：(pHash, dHash, colorSig, regionPHash, topColorSig, gsat)。
+
+    动图最多采样 5 帧，每帧各算一组（主指纹在第一位）——
+    「同一套动图被截掉中间几帧」也能靠剩下的帧认出来。
+    另外把首帧裁掉纯色画布再算一组：这样「原图被人贴到白底大画布上
+    再转发」和「反过来」都能认出来。无法解码时返回空列表。
+    """
+    if not data:
+        return []
+    frames = _frame_images(data)
+    if not frames:
+        return []
+    return _variants_from_frames(frames)
+
+
+def invert_variants(data: bytes) -> List[Tuple[int, ...]]:
+    """一张图「负片（反色）滤镜」版本的指纹组，结构与 hash_variants 相同。
+
+    负片滤镜把每个像素取反，DCT 低频符号整个翻转：实测同一张奶龙
+    负片对原图 pHash 距离 22~30，任何常规阈值都够不着。把帧反色后
+    再建一次指纹，匹配端在常规哈希未命中时拿这份再比一轮——一次
+    反色同时覆盖两个方向：
+      入图是负片、库里是原图：反色入图 ≈ 原图条目主组；
+      入图是原图、库里是负片条目：反色入图 ≈ 负片条目主组。
+    存储结构与既有条目零改动，无需回填。
+    """
+    if not data:
+        return []
+    frames = _frame_images(data)
+    if not frames:
+        return []
+    return _variants_from_frames([ImageOps.invert(f) for f in frames])
 
 
 def flip_group(data: bytes) -> Optional[Tuple[int, ...]]:

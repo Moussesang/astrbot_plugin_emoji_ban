@@ -1,6 +1,6 @@
 # 表情包黑名单（astrbot_plugin_emoji_ban）
 
-[![version](https://img.shields.io/badge/version-v1.3.7-blue)](https://github.com/Moussesang/astrbot_plugin_emoji_ban)
+[![version](https://img.shields.io/badge/version-v1.3.8-blue)](https://github.com/Moussesang/astrbot_plugin_emoji_ban)
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16.0-orange)](https://github.com/AstrBotDevs/AstrBot)
 [![platform](https://img.shields.io/badge/platform-aiocqhttp-green)](https://github.com/Moussesang/astrbot_plugin_emoji_ban)
 [![license](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
@@ -81,6 +81,7 @@ OCR、群管、OneBot 调用层全部自带实现，**不 import 任何外部插
 | `region_ph_relax` | 6 | 区域哈希允许整图 pHash 超出常规阈值的量 |
 | `region_color_mult` | 2.0 | 区域哈希判定时颜色阈值的放大倍数（字幕区会拉爆全图色差） |
 | `variant_gray_collect` | true | 灰区自学习：差一点没够阈值的图转待审，确认后并进原条目 |
+| `negative_filter_enabled` | true | 负片滤镜变体识别：常规指纹没命中的图整帧反色再比一轮（v1.3.8，正反两个方向都认得，老条目不用回填） |
 | `variant_gray_ph` | 6 | 灰区 pHash 放宽量 |
 | `variant_gray_dh` | 4 | 灰区 dHash 放宽量 |
 | `variant_gray_color_mult` | 3.0 | 灰区颜色阈值放大倍数 |
@@ -379,6 +380,9 @@ OneBot 的 \`delete_msg\` 只能撤**两分钟内**的消息，更早的会静�
 ## 更新日志
 
 版本号与 `metadata.yaml`、`@register(version=...)` 保持一致；每条对应仓库的一次提交。
+
+### v1.3.8（2026-12-07）
+- **负片滤镜变体识别**：反色会翻转图像的 DCT 结构，同一张表情包的负片版 pHash 距离 20+，任何常规阈值都够不着。现在常规指纹没命中时会把入图整帧反色再比一轮（默认开启，面板设置页有「负片滤镜识别」开关，配置 `negative_filter_enabled`）：「拉黑了原图、发负片」和「拉黑了负片、发原图」两个方向都能 exact 命中，存量条目无需回填；反色后颜色与目标条目天然一致，颜色闸门照常工作。命中时撤回理由标注「命中黑名单（负片滤镜变体）」。离线单测 tests/test_negative.py 14 项全过。
 
 ### v1.3.7（2026-12-07）
 

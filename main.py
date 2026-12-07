@@ -85,6 +85,7 @@ from .phash import (
     frame_info_score,
     hamming,
     hash_variants,
+    invert_variants,
     is_degenerate,
     normalize_for_thumb,
 )
@@ -115,10 +116,10 @@ def _get_data_dir() -> Path:
 
 @register(
     name=PLUGIN_NAME,
-    author="Moussesang",
+    author="work",
     desc="认图（感知哈希）+ 认字（大模型 OCR）两路拦违规图，另附整套群管指令与 Web 管理面板，不依赖其他插件",
     version="1.3.7",
-    repo="https://github.com/Moussesang/astrbot_plugin_emoji_ban",
+    repo="",
 )
 class EmojiBanPlugin(Star):
     def __init__(self, context: Context, config=None):
@@ -223,6 +224,11 @@ class EmojiBanPlugin(Star):
         # skip_color_gate=true 表示用户要「跳过颜色闸门」，闸门应当关闭。
         # v1.3.3~v1.3.6 这里少了个 not，方向是反的：面板开着「跳过」反而闸门生效。
         return not self._cfg_bool("skip_color_gate", False)
+
+    @property
+    def neg_filter_enabled(self) -> bool:
+        # 负片（反色）滤镜变体：常规指纹未命中时整帧反色再比一轮。
+        return self._cfg_bool("negative_filter_enabled", True)
 
     @property
     def gray_collect(self) -> bool:
@@ -828,6 +834,26 @@ class EmojiBanPlugin(Star):
                     region_color_mult=self.region_color_mult,
                     color_gate_enabled=self.color_gate_enabled,
                 )
+                # 常规指纹没中：整帧反色再比一轮，兜「负片滤镜」变体。
+                # 反色后的颜色与目标条目天然一致，颜色闸门照常工作。
+                neg_variant = False
+                if item is None and self.neg_filter_enabled:
+                    neg_hashes = await asyncio.to_thread(invert_variants, data)
+                    if neg_hashes:
+                        item, kind = self.store.match_detail(
+                            neg_hashes,
+                            group_id,
+                            self.ph_threshold,
+                            self.dh_threshold,
+                            self.color_threshold,
+                            variant_ph_relax=self.variant_ph_relax,
+                            variant_dh_relax=self.variant_dh_relax,
+                            region_enabled=self.region_hash_enabled,
+                            region_ph_relax=self.region_ph_relax,
+                            region_color_mult=self.region_color_mult,
+                            color_gate_enabled=self.color_gate_enabled,
+                        )
+                        neg_variant = item is not None
                 if item:
                     kind_text = {
                         "exact": "命中黑名单",
@@ -835,6 +861,8 @@ class EmojiBanPlugin(Star):
                         "region": "命中黑名单（区域哈希：疑似原图加了字幕/贴条）",
                         "mirror": "命中黑名单（镜像：同一张图被左右翻转转发）",
                     }[kind]
+                    if neg_variant:
+                        kind_text = "命中黑名单（负片滤镜变体）"
                     # 老条目（加缩略图功能之前入库的）thumb 是空串，磁盘上也没原图，
                     # 只能等这张图再次出现时顺手补一张。补不上就算了，不影响拦截。
                     if not item.get("thumb"):

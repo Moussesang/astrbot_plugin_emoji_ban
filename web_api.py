@@ -514,6 +514,7 @@ class WebPanel:
             "clip_enabled": self.plugin._cfg_bool("clip_enabled", False),
             # 面板字段是「跳过颜色闸门」：闸门开着时它应当是 False。
             "skip_color_gate": not self.plugin.color_gate_enabled,
+            "negative_filter_enabled": self.plugin.neg_filter_enabled,
             "ocr_keyword_transcript": self.plugin._cfg(
                 "ocr_keyword_scope", "transcript"
             )
@@ -560,6 +561,7 @@ class WebPanel:
             "variant_gray_dh", "variant_gray_color_mult",
             "ocr_text_fingerprint", "ocr_text_similarity",
             "ocr_keyword_transcript", "clip_enabled", "skip_color_gate",
+            "negative_filter_enabled",
             "mute_escalate", "mute_step", "mute_decay", "mute_max",
         }
         int_keys = {
@@ -584,7 +586,8 @@ class WebPanel:
             if key in ("enabled", "recall_enabled", "notify_on_hit", "ocr_enabled",
                        "region_hash_enabled", "variant_gray_collect",
                        "ocr_text_fingerprint", "ocr_keyword_transcript",
-                       "clip_enabled", "skip_color_gate", "mute_escalate"):
+                       "clip_enabled", "skip_color_gate", "mute_escalate",
+                       "negative_filter_enabled"):
                 value = bool(value)
             elif key in int_keys:
                 lo, hi, _ = int_keys[key]

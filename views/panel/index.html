@@ -295,6 +295,9 @@
         <label style="display:flex;gap:8px;align-items:center;min-width:220px" title="同图不同滤镜调色也能命中；代价是恶意换色绕过也会被拦">
           <input type="checkbox" id="s-nocg" /> 跳过颜色闸门（放滤镜）
         </label>
+        <label style="display:flex;gap:8px;align-items:center;min-width:220px" title="常规指纹没命中时整帧反色再比一轮，专拦负片滤镜变体；开销只在未命中时产生">
+          <input type="checkbox" id="s-neg" /> 负片滤镜识别
+        </label>
         <label style="display:flex;gap:8px;align-items:center;min-width:220px" title="需要同时开 OCR 认字">
           <input type="checkbox" id="s-ttext" /> 文本指纹（防换字）
         </label>
@@ -553,6 +556,7 @@
       $("s-region").checked = !!s.region_hash_enabled;
       $("s-gray").checked = !!s.variant_gray_collect;
       $("s-nocg").checked = !!s.skip_color_gate;
+      $("s-neg").checked = s.negative_filter_enabled !== false;
       $("s-ttext").checked = !!s.ocr_text_fingerprint;
       $("s-clip").checked = !!s.clip_enabled;
       $("s-vph").value = s.variant_ph_relax;
@@ -814,6 +818,7 @@
       region_hash_enabled: $("s-region").checked,
       variant_gray_collect: $("s-gray").checked,
       skip_color_gate: $("s-nocg").checked,
+      negative_filter_enabled: $("s-neg").checked,
       ocr_text_fingerprint: $("s-ttext").checked,
       clip_enabled: $("s-clip").checked,
       variant_ph_relax: parseInt($("s-vph").value, 10) || 0,

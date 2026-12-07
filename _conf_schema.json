@@ -238,6 +238,13 @@
     "default": false,
     "hint": "滤镜与恶意换色无法自动区分，开启后换色绕过也会被拦；只想放行个别条目可改用变体档（表情包 变体 <id>）"
   },
+  "negative_filter_enabled": {
+    "label": "负片滤镜识别",
+    "description": "常规指纹未命中时整帧反色再比一轮，拦住负片滤镜变体",
+    "type": "bool",
+    "default": true,
+    "hint": "负片会翻转 pHash/dHash 结构（实测距离 20+），必须反色后重算指纹；开销只在未命中时产生"
+  },
   "variant_gray_collect": {
     "label": "灰区自学习",
     "description": "差一点没够阈值但明显高于随机距离的图，转待审面板确认",
