@@ -107,6 +107,41 @@ def normalize_text(text: str) -> str:
     return " ".join(str(text or "").split())
 
 
+# default 模板的段落标记：1.画面内容 2.文字转录 3.二维码
+_MARK_TRANS = ("文字转录", "文字：", "文字:")
+_MARK_CODE = ("二维码", "小程序码", "3.")
+
+
+def split_ocr_text(text: str) -> Tuple[str, str, str, bool]:
+    """拆 default 模板的三段输出。
+
+    返回 (画面描述, 文字转录, 码段, 是否拆出)。没有段落标记时返回
+    ("", text, "", False) —— text_only / strict 模板本来就没有段落，
+    整段就是转录，属正常情况。
+    """
+    if not text:
+        return "", "", "", False
+    tpos, tlen = -1, 0
+    for mark in _MARK_TRANS:
+        idx = text.find(mark)
+        if idx >= 0 and (tpos < 0 or idx < tpos):
+            tpos, tlen = idx, len(mark)
+    if tpos < 0:
+        return "", text.strip(), "", False
+    desc = text[:tpos].strip()
+    rest = text[tpos + tlen :].lstrip("：: \t")
+    cpos, clen, cmark = -1, 0, ""
+    for mark in _MARK_CODE:
+        idx = rest.find(mark)
+        if idx >= 0 and (cpos < 0 or idx < cpos):
+            cpos, clen, cmark = idx, len(mark), mark
+    if cpos < 0:
+        return desc, rest.strip(), "", True
+    # 「3.」只是模板里的段落边界，尾巴是提示词样板而不是图内文字
+    code_seg = "" if cmark == "3." else rest[cpos + clen :].strip()
+    return desc, rest[:cpos].strip(), code_seg, True
+
+
 class VisionOCR:
     """一个图片识别器实例，挂在插件对象上，生命周期与插件一致。"""
 
@@ -280,6 +315,37 @@ class VisionOCR:
         if hits:
             self.stats["keyword_hit"] += 1
         return hits
+
+    @property
+    def keyword_scope(self) -> str:
+        """关键词匹配范围：transcript=只认图内文字；full=整段识别结果。"""
+        raw = str(self._get("ocr_keyword_scope", "transcript") or "transcript")
+        return "full" if raw == "full" else "transcript"
+
+    def keyword_hits(self, text: str) -> List[str]:
+        """按配置的范围找关键词。
+
+        default 模板会输出「画面内容」——模型看到黄色的奶龙表情包就会在
+        描述里写「奶龙」，拿整段结果匹配会让所有黄图都被关键词打中
+        （12/5 的批量误撤就是这么来的）。所以默认只在「文字转录」段找；
+        描述段只作为证据留在日志和待审记录里。
+        """
+        if not text:
+            return []
+        if self.keyword_scope == "full":
+            return self.match(text)
+        desc, trans, code, found = split_ocr_text(text)
+        if not found:
+            # 没有段落标记：text_only / strict 的输出本来就是转录
+            return self.match(text)
+        return self.match((trans + "\n" + code).strip())
+
+    def transcript_of(self, text: str) -> str:
+        """取识别结果里的「图内文字」段，用作文本指纹和条目存储。"""
+        desc, trans, code, found = split_ocr_text(text)
+        if not found:
+            return text.strip()
+        return (trans + ("\n" + code if code else "")).strip()
 
     # ------------------------------------------------------------ 内部
     def _note_error(self, exc: Exception) -> None:

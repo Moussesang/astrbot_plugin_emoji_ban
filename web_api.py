@@ -512,7 +512,12 @@ class WebPanel:
             "ocr_text_fingerprint": self.plugin.text_fingerprint,
             "ocr_text_similarity": self.plugin.text_similarity,
             "clip_enabled": self.plugin._cfg_bool("clip_enabled", False),
-            "skip_color_gate": self.plugin.color_gate_enabled,
+            # 面板字段是「跳过颜色闸门」：闸门开着时它应当是 False。
+            "skip_color_gate": not self.plugin.color_gate_enabled,
+            "ocr_keyword_transcript": self.plugin._cfg(
+                "ocr_keyword_scope", "transcript"
+            )
+            != "full",
             "mute_escalate": self.plugin._cfg_bool("mute_escalate", False),
             "mute_step": self.plugin._cfg_int("mute_step", 3),
             "mute_decay": self.plugin._cfg_int("mute_decay", 300),
@@ -554,7 +559,7 @@ class WebPanel:
             "variant_gray_collect", "variant_gray_ph",
             "variant_gray_dh", "variant_gray_color_mult",
             "ocr_text_fingerprint", "ocr_text_similarity",
-            "clip_enabled", "skip_color_gate",
+            "ocr_keyword_transcript", "clip_enabled", "skip_color_gate",
             "mute_escalate", "mute_step", "mute_decay", "mute_max",
         }
         int_keys = {
@@ -578,8 +583,8 @@ class WebPanel:
                 continue
             if key in ("enabled", "recall_enabled", "notify_on_hit", "ocr_enabled",
                        "region_hash_enabled", "variant_gray_collect",
-                       "ocr_text_fingerprint", "clip_enabled",
-                       "skip_color_gate", "mute_escalate"):
+                       "ocr_text_fingerprint", "ocr_keyword_transcript",
+                       "clip_enabled", "skip_color_gate", "mute_escalate"):
                 value = bool(value)
             elif key in int_keys:
                 lo, hi, _ = int_keys[key]
@@ -597,6 +602,10 @@ class WebPanel:
                 if value not in ("off", "on"):
                     value = "off"
             changed[key] = value
+        # 面板的「只认图内文字」勾选翻译成 ocr_keyword_scope 配置
+        if "ocr_keyword_transcript" in changed:
+            flag = changed.pop("ocr_keyword_transcript")
+            changed["ocr_keyword_scope"] = "transcript" if flag else "full"
         if not changed:
             return _fail("没有可保存的字段")
 

@@ -82,8 +82,10 @@ from .clipvec import ClipEncoder
 from .phash import (
     color_distance,
     flip_group,
+    frame_info_score,
     hamming,
     hash_variants,
+    is_degenerate,
     normalize_for_thumb,
 )
 from .backfill import BackfillJob
@@ -115,7 +117,7 @@ def _get_data_dir() -> Path:
     name=PLUGIN_NAME,
     author="Moussesang",
     desc="认图（感知哈希）+ 认字（大模型 OCR）两路拦违规图，另附整套群管指令与 Web 管理面板，不依赖其他插件",
-    version="1.3.6",
+    version="1.3.7",
     repo="https://github.com/Moussesang/astrbot_plugin_emoji_ban",
 )
 class EmojiBanPlugin(Star):
@@ -218,7 +220,9 @@ class EmojiBanPlugin(Star):
 
     @property
     def color_gate_enabled(self) -> bool:
-        return self._cfg_bool("skip_color_gate", False)
+        # skip_color_gate=true 表示用户要「跳过颜色闸门」，闸门应当关闭。
+        # v1.3.3~v1.3.6 这里少了个 not，方向是反的：面板开着「跳过」反而闸门生效。
+        return not self._cfg_bool("skip_color_gate", False)
 
     @property
     def gray_collect(self) -> bool:
@@ -475,14 +479,24 @@ class EmojiBanPlugin(Star):
             )
             if not text:
                 continue
-            hits = self.ocr.match(text)
+            hits = self.ocr.keyword_hits(text)
             logger.debug(
                 "[表情包黑名单] OCR 结果（群 %s）：%s", group_id, text[:200]
             )
+            if not hits and self.ocr.keyword_scope == "transcript":
+                # 关键词只出现在「画面内容」描述里、图内没有字：放行并记日志，
+                # 出现误伤时能立刻看出是模型把图描述成了关键词。
+                stray = self.ocr.match(text)
+                if stray:
+                    logger.info(
+                        "[表情包黑名单] OCR 关键词仅出现在画面描述中，按图内文字放行：%s",
+                        "、".join(stray),
+                    )
             if not hits or not self.ocr.punish_on_keyword:
                 # 没踩关键词：再试文本指纹——和某条黑名单的文字高度相似也算
-                if self.text_fingerprint and self.store.has_text():
-                    titem, ratio = self.store.find_text_match(text, self.text_similarity)
+                fp_text = self.ocr.transcript_of(text)
+                if self.text_fingerprint and fp_text and self.store.has_text():
+                    titem, ratio = self.store.find_text_match(fp_text, self.text_similarity)
                     if titem:
                         reason = (
                             f"图内文字与黑名单「{titem.get('note') or titem.get('id')}」"
@@ -1057,6 +1071,9 @@ class EmojiBanPlugin(Star):
                         )
                         or ""
                     )
+                    # 只把「图内文字」段存进条目：画面描述混进文本指纹
+                    # 会把画面相似但文字不同的图都当成同一条。
+                    ocr_text = self.ocr.transcript_of(ocr_text)
                 except Exception:
                     ocr_text = ""
             # CLIP 活着就把语义向量也存上：老条目入库时没向量，
@@ -1093,12 +1110,23 @@ class EmojiBanPlugin(Star):
             except Exception:
                 pass
             where = f"仅群 {scope_group}" if scope_group else "所有群"
+            warn = ""
+            try:
+                score = await asyncio.to_thread(frame_info_score, analysis[0])
+                if is_degenerate(score):
+                    warn = (
+                        "\n⚠️ 这张图信息量很低（接近纯色/低对比），哈希指纹"
+                        "容易和别的图撞上，注意观察几天有没有误判。"
+                    )
+            except Exception:
+                pass
             yield event.plain_result(
                 f"已拉黑：{item['id']}（{where}）\n"
                 f"备注：{item.get('note') or '无'}\n"
                 f"变体档：{'开（放宽阈值，跳过颜色闸门）' if item.get('variant') else '关'}\n"
                 f"阈值：pHash≤{self.ph_threshold} / dHash≤{self.dh_threshold}\n"
                 f"之后谁发这张图，撤回并禁言 {self._cfg_int('mute_duration', 600)} 秒。"
+                f"{warn}"
             )
             return
 

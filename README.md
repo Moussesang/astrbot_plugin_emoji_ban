@@ -1,6 +1,6 @@
 # 表情包黑名单（astrbot_plugin_emoji_ban）
 
-[![version](https://img.shields.io/badge/version-v1.3.6-blue)](https://github.com/Moussesang/astrbot_plugin_emoji_ban)
+[![version](https://img.shields.io/badge/version-v1.3.7-blue)](https://github.com/Moussesang/astrbot_plugin_emoji_ban)
 [![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.16.0-orange)](https://github.com/AstrBotDevs/AstrBot)
 [![platform](https://img.shields.io/badge/platform-aiocqhttp-green)](https://github.com/Moussesang/astrbot_plugin_emoji_ban)
 [![license](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
@@ -238,7 +238,7 @@ OCR、群管、OneBot 调用层全部自带实现，**不 import 任何外部插
 1. **认图**（不花钱，必跑）：算 pHash / dHash / 颜色指纹（含变体档、区域哈希、灰度放行、滤镜开关），和黑名单比对。命中就撤回 + 禁言，流程结束。
 2. **认语义**（不花钱，默认关）：开了 `clip_enabled` 才跑，本地 CLIP 模型和黑名单条目比相似度，吃大改图。
 3. **灰区**（不花钱，默认开）：差一点没够阈值的图转待审，确认后并进原条目，越用越准。
-4. **认字**（花钱，可关）：认图没命中的图交给 LLM 转录文字，按关键词表匹配；开了文本指纹还会和条目文字比相似度（防换字）。命中同样撤回 + 禁言，理由记为「图内文字命中关键词」。
+4. **认字**（花钱，可关）：认图没命中的图交给 LLM 转录文字，按关键词表匹配（默认只在图内转录文字里找，画面描述不算数，见 `ocr_keyword_scope`）；开了文本指纹还会和条目文字比相似度（防换字）。命中同样撤回 + 禁言，理由记为「图内文字命中关键词」。
 
 这样分工是因为两类违规图的特征完全不同：
 
@@ -258,6 +258,7 @@ OCR、群管、OneBot 调用层全部自带实现，**不 import 任何外部插
 | `ocr_mode` | text_only | `text_only` 只转录文字（最省钱最准）；`default` 内容+文字；`strict` 严格审核并给结论 |
 | `ocr_keywords` | [] | 命中就处罚的词。一行一个，支持 `/正则/i` 写法 |
 | `ocr_punish_on_keyword` | true | 关掉 = 只记日志不处罚，适合先观察 |
+| `ocr_keyword_scope` | transcript | 关键词匹配范围：`transcript` 只认图内真实文字（v1.3.7 默认，防止模型把画面描述成关键词造成误撤）；`full` 整段识别结果（v1.3.6 旧行为，容易误伤） |
 | `ocr_always_scan` | false | 关键词表为空时也逐图识别（纯调试用，很烧钱） |
 | `ocr_timeout` | 60 | 单张图等待秒数 |
 | `ocr_concurrency` | 4 | 同时识别几张 |
@@ -378,6 +379,14 @@ OneBot 的 \`delete_msg\` 只能撤**两分钟内**的消息，更早的会静�
 ## 更新日志
 
 版本号与 `metadata.yaml`、`@register(version=...)` 保持一致；每条对应仓库的一次提交。
+
+### v1.3.7（2026-12-07）
+
+- **修复 OCR 关键词批量误撤**：识别提示词会让模型输出「画面内容」段，而关键词此前按整段识别结果匹配 —— 模型把普通黄色表情包描述成黑名单关键词（如「奶龙」），就会整图误撤。现在默认只在「文字转录」段（图内真实文字）里找关键词：新增 `ocr_keyword_scope` 配置（`transcript` 默认 / `full` 旧行为），面板设置页有对应开关；关键词只出现在画面描述里时会放行并记日志，方便排查。
+- **修复「跳过颜色闸门」接线反极性**（v1.3.3~v1.3.6）：面板开着「跳过颜色闸门」时闸门反而生效、关着时闸门失效。`color_gate_enabled` 与 Web API 读值两端已同时修正。
+- **GIF 退化帧保护**：动图帧按信息量（灰度 stddev）排序，信息量最高的帧当主指纹，纯色/低信息帧不再当主（此前 QQ 指令添加首帧是纯色帧的动图会存下退化指纹）；镜像组同步改用主帧计算；`/表情包黑名单 添加` 对低信息量图会回复警告。
+- 误伤定位过程存档：402 笔撤回逐条对账 + 撤回延迟分桶（<1s=哈希通道 249 笔，3~16s=OCR 通道）确认双通道并存，OCR 通道为误伤来源。
+- 新增离线单测 `tests/test_misfire_fix.py`（27 项，覆盖拆段/关键词范围/反极性/退化帧/面板接线），与既有单测合并 92 项全过。
 
 ### v1.3.6（2026-12-06）
 

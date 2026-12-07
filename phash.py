@@ -15,7 +15,7 @@ import io
 from typing import List, Optional, Tuple
 
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageStat
 
 # 32x32 的 DCT-II 变换矩阵，模块加载时算一次
 _DCT_SIZE = 32
@@ -358,14 +358,23 @@ def hash_variants(data: bytes) -> List[Tuple[int, ...]]:
     if not frames:
         return []
 
-    variants: List[Tuple[int, ...]] = []
+    # 每帧算分，信息量最高的帧排第一当主指纹：动图首帧常是纯色过场帧，
+    # 拿它当主指纹会让条目「看谁都像」。
+    scored: List[Tuple[float, Tuple[int, ...]]] = []
     for frame in frames:
         try:
             quad = _quad(frame)
         except Exception:
             continue
-        if quad not in variants:
-            variants.append(quad)
+        if any(q == quad for _, q in scored):
+            continue
+        try:
+            score = _frame_score(frame)
+        except Exception:
+            score = 0.0
+        scored.append((score, quad))
+    scored.sort(key=lambda t: -t[0])
+    variants = [q for _, q in scored]
     try:
         quad = _quad(_trim_uniform_border(frames[0]))
         if quad not in variants:
@@ -384,8 +393,42 @@ def flip_group(data: bytes) -> Optional[Tuple[int, ...]]:
     镜像+转码/滤镜常把颜色一起动了，颜色证据没有意义。
     """
     try:
-        frame = _open_first_frame(data)
+        # 与 hash_variants 的主帧保持一致：镜像组对应的是主帧的镜像，
+        # 而不是首帧的镜像（首帧可能是纯色过场帧）。
+        frames = _frame_images(data)
+        frame = max(frames, key=_frame_score) if frames else None
+        if frame is None:
+            frame = _open_first_frame(data)
         return _quad(ImageOps.mirror(frame))
+    except Exception:
+        return None
+
+
+def _frame_score(img: Image.Image) -> float:
+    """一帧的信息量：灰度标准差（纯色帧≈0）+ 少量均值权重。"""
+    stat = ImageStat.Stat(img.convert("L"))
+    return float(stat.stddev[0]) + 0.01 * float(stat.mean[0])
+
+
+# 灰度标准差低于该值的帧视为「退化帧」（近乎纯色/无结构）。
+LOW_INFO_STD = 6.0
+
+
+def is_degenerate(score: Optional[float]) -> bool:
+    """主帧信息量是否低到容易和别的图撞指纹。"""
+    return score is not None and score < LOW_INFO_STD
+
+
+def frame_info_score(data: bytes) -> Optional[float]:
+    """这张图主帧（信息量最高帧）的灰度标准差；读不出来返回 None。"""
+    try:
+        frames = _frame_images(data)
+    except Exception:
+        return None
+    if not frames:
+        return None
+    try:
+        return max(_frame_score(f) for f in frames)
     except Exception:
         return None
 

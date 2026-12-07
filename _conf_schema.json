@@ -157,6 +157,17 @@
     "default": true,
     "hint": "关掉后只写日志不处罚，适合先观察一段时间"
   },
+  "ocr_keyword_scope": {
+    "label": "关键词匹配范围",
+    "description": "transcript=只匹配图内文字；full=匹配整段识别结果（含画面描述）",
+    "type": "string",
+    "options": [
+      { "value": "transcript", "name": "仅图内文字（推荐）" },
+      { "value": "full", "name": "整段识别结果（旧行为）" }
+    ],
+    "default": "transcript",
+    "hint": "整段匹配时，模型把黄图描述成「奶龙」也会触发关键词——12/5 的批量误撤就是它干的"
+  },
   "ocr_always_scan": {
     "label": "没配关键词也逐图识别",
     "description": "即使关键词列表为空也调用 LLM，把识别结果写进日志",

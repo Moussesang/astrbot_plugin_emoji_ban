@@ -260,6 +260,9 @@
         <label style="display:flex;gap:8px;align-items:center;min-width:220px">
           <input type="checkbox" id="s-ocr" /> 启用 OCR 认字
         </label>
+        <label style="display:flex;gap:8px;align-items:center;min-width:220px" title="关闭后关键词会匹配整段识别结果，模型把黄图描述成「奶龙」也会触发拦截（会误伤）">
+          <input type="checkbox" id="s-ocrscope" /> 关键词只认图内文字（防误伤）
+        </label>
       </div>
       <div class="row">
         <label style="display:flex;gap:8px;align-items:center">
@@ -540,6 +543,7 @@
       $("s-recall").checked = !!s.recall_enabled;
       $("s-notify").checked = !!s.notify_on_hit;
       $("s-ocr").checked = !!s.ocr_enabled;
+      $("s-ocrscope").checked = s.ocr_keyword_transcript !== false;
       $("s-mute").value = s.mute_duration;
       $("s-esc").checked = !!s.mute_escalate;
       $("s-esc-step").value = s.mute_step != null ? s.mute_step : 3;
@@ -800,6 +804,7 @@
       recall_enabled: $("s-recall").checked,
       notify_on_hit: $("s-notify").checked,
       ocr_enabled: $("s-ocr").checked,
+      ocr_keyword_transcript: $("s-ocrscope").checked,
       mute_duration: parseInt($("s-mute").value, 10) || 0,
       mute_escalate: $("s-esc").checked,
       mute_step: parseInt($("s-esc-step").value, 10) || 0,
