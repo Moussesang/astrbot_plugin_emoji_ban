@@ -116,10 +116,10 @@ def _get_data_dir() -> Path:
 
 @register(
     name=PLUGIN_NAME,
-    author="work",
+    author="Moussesang",
     desc="认图（感知哈希）+ 认字（大模型 OCR）两路拦违规图，另附整套群管指令与 Web 管理面板，不依赖其他插件",
-    version="1.3.7",
-    repo="",
+    version="1.3.9",
+    repo="https://github.com/Moussesang/astrbot_plugin_emoji_ban",
 )
 class EmojiBanPlugin(Star):
     def __init__(self, context: Context, config=None):
@@ -298,20 +298,35 @@ class EmojiBanPlugin(Star):
             return api
         return None
 
-    async def _call_action(self, event, action: str, **params):
+    async def _call_action_checked(self, event, action: str, **params):
+        """返回 (是否成功, data)。
+
+        aiocqhttp 的 call_action 在 status=='failed' 时抛 ActionFailed，成功时
+        返回 OneBot 结果的 data 字段。禁言/踢人/撤回这些动作的 data 本来就是
+        null，所以 data 为 None 只代表「没有返回数据」，不代表失败。
+        """
         client = await self._get_client(event)
         if not client:
             logger.warning(f"[表情包黑名单] 拿不到 OneBot 客户端，无法执行 {action}")
-            return None
+            return False, None
         try:
-            return await asyncio.wait_for(
+            data = await asyncio.wait_for(
                 client.call_action(action, **params), timeout=ONEBOT_CALL_TIMEOUT
             )
+            return True, data
         except asyncio.TimeoutError:
             logger.warning(f"[表情包黑名单] {action} 调用超时")
         except Exception as e:
             logger.warning(f"[表情包黑名单] {action} 调用失败: {e}")
-        return None
+        return False, None
+
+    async def _call_action(self, event, action: str, **params):
+        _, data = await self._call_action_checked(event, action, **params)
+        return data
+
+    async def _call_action_ok(self, event, action: str, **params) -> bool:
+        ok, _ = await self._call_action_checked(event, action, **params)
+        return ok
 
     # ================================================================ 事件字段
     @staticmethod
@@ -576,20 +591,20 @@ class EmojiBanPlugin(Star):
         if self._cfg_bool("recall_enabled", True):
             mid = self._message_id(event)
             if mid:
-                result = await self._call_action(event, "delete_msg", message_id=mid)
-                recalled = result is not None
+                recalled = await self._call_action_ok(
+                    event, "delete_msg", message_id=mid
+                )
 
         duration, esc_count = self._next_mute(group_id, user_id)
         banned = False
         if duration > 0 and group_id and user_id:
-            result = await self._call_action(
+            banned = await self._call_action_ok(
                 event,
                 "set_group_ban",
                 group_id=group_id,
                 user_id=user_id,
                 duration=duration,
             )
-            banned = result is not None
 
         if item:
             self.store.bump_hit(item.get("id", ""))
@@ -711,19 +726,21 @@ class EmojiBanPlugin(Star):
         acted = False
 
         if message_id and self._cfg_bool("recall_enabled", True):
-            result = await self._call_action(None, "delete_msg", message_id=message_id)
-            acted = acted or result is not None
+            ok = await self._call_action_ok(
+                None, "delete_msg", message_id=message_id
+            )
+            acted = acted or ok
 
         duration, esc_count = self._next_mute(group_id, user_id)
         if duration > 0 and group_id and user_id:
-            result = await self._call_action(
+            ok = await self._call_action_ok(
                 None,
                 "set_group_ban",
                 group_id=group_id,
                 user_id=user_id,
                 duration=duration,
             )
-            acted = acted or result is not None
+            acted = acted or ok
 
         if entry:
             self.store.bump_hit(entry.get("id", ""))

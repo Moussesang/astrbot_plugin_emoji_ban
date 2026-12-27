@@ -93,6 +93,10 @@ class GroupAdmin:
     async def _call(self, event, action: str, **params):
         return await self.plugin._call_action(event, action, **params)
 
+    async def _call_ok(self, event, action: str, **params) -> bool:
+        """OneBot 动作是否真的成功。成功时 data 常为 None，不能拿返回值判成败。"""
+        return await self.plugin._call_action_ok(event, action, **params)
+
     async def _role(self, event, group_id: str, user_id: str) -> str:
         return await self.plugin._group_role(event, group_id, user_id)
 
@@ -217,8 +221,7 @@ class GroupAdmin:
         mid = str(message_id or "")
         if not mid:
             return False
-        result = await self._call(event, "delete_msg", message_id=mid)
-        return result is not None
+        return await self._call_ok(event, "delete_msg", message_id=mid)
 
     async def _recall_recent(self, event, group_id: str, user_id: str, count: int) -> int:
         """撤回某人最近若干条消息。
@@ -288,10 +291,10 @@ class GroupAdmin:
             if not ok:
                 skipped.append(f"{uid}：{why}")
                 continue
-            result = await self._call(
+            ok = await self._call_ok(
                 event, "set_group_ban", group_id=group_id, user_id=uid, duration=duration
             )
-            if result is None:
+            if not ok:
                 skipped.append(f"{uid}：协议端拒绝了")
             else:
                 done.append(uid)
@@ -312,10 +315,10 @@ class GroupAdmin:
             if not ok:
                 skipped.append(why)
                 break
-            result = await self._call(
+            ok = await self._call_ok(
                 event, "set_group_ban", group_id=group_id, user_id=uid, duration=0
             )
-            if result is None:
+            if not ok:
                 skipped.append(f"{uid}：协议端拒绝了")
             else:
                 done.append(uid)
@@ -341,10 +344,10 @@ class GroupAdmin:
             recalled = 0
             if recall_count > 0:
                 recalled = await self._recall_recent(event, group_id, uid, recall_count)
-            result = await self._call(
+            ok = await self._call_ok(
                 event, "set_group_kick", group_id=group_id, user_id=uid, reject_add_request=False
             )
-            if result is None:
+            if not ok:
                 skipped.append(f"{uid}：协议端拒绝了")
             else:
                 done.append((uid, recalled))
@@ -366,10 +369,10 @@ class GroupAdmin:
         want = True
         if args:
             want = args[0].lower() not in ("关", "off", "0", "false", "取消", "解除")
-        result = await self._call(
+        ok = await self._call_ok(
             event, "set_group_whole_ban", group_id=group_id, enable=want
         )
-        if result is None:
+        if not ok:
             return "协议端拒绝了。"
         return "全体禁言已开。" if want else "全体禁言已解除。"
 
@@ -383,10 +386,10 @@ class GroupAdmin:
         ok, why = await self._check_target(event, group_id, targets[0])
         if not ok:
             return why
-        result = await self._call(
+        ok = await self._call_ok(
             event, "set_group_card", group_id=group_id, user_id=targets[0], card=card
         )
-        if result is None:
+        if not ok:
             return "协议端拒绝了，可能名字不合法或者我没权限。"
         return f"名片改成「{card}」了。"
 
@@ -400,7 +403,7 @@ class GroupAdmin:
         ok, why = await self._check_target(event, group_id, targets[0])
         if not ok:
             return why
-        result = await self._call(
+        ok = await self._call_ok(
             event,
             "set_group_special_title",
             group_id=group_id,
@@ -408,7 +411,7 @@ class GroupAdmin:
             special_title=title,
             duration=-1,
         )
-        if result is None:
+        if not ok:
             return "协议端拒绝了。设头衔一般要群主权限。"
         return f"头衔设成「{title}」了。"
 
@@ -434,14 +437,14 @@ class GroupAdmin:
             if role == "owner":
                 skipped.append("那是群主")
                 continue
-            result = await self._call(
+            ok = await self._call_ok(
                 event,
                 "set_group_admin",
                 group_id=group_id,
                 user_id=uid,
                 enable=bool(enable),
             )
-            if result is None:
+            if not ok:
                 skipped.append(f"{uid}：协议端拒绝了")
             else:
                 done.append(uid)
@@ -539,10 +542,10 @@ class GroupAdmin:
         ok, _, why = await self._bot_can(event, group_id)
         if not ok:
             return why
-        result = await self._call(
+        ok = await self._call_ok(
             event, "_send_group_notice", group_id=group_id, content=text
         )
-        if result is None:
+        if not ok:
             return "发公告失败，一般要管理员以上。"
         return "公告发出去了。"
 
@@ -566,10 +569,10 @@ class GroupAdmin:
         ok, _, why = await self._bot_can(event, group_id)
         if not ok:
             return why
-        result = await self._call(
+        ok = await self._call_ok(
             event, "_del_group_notice", group_id=group_id, notice_id=args[0]
         )
-        if result is None:
+        if not ok:
             return "删不掉，检查一下 id。"
         return "删了。"
 
@@ -577,8 +580,8 @@ class GroupAdmin:
         mid = self._reply_message_id(event)
         if not mid:
             return "引用一条消息再发这条指令。"
-        result = await self._call(event, "set_essence_msg", message_id=mid)
-        if result is None:
+        ok = await self._call_ok(event, "set_essence_msg", message_id=mid)
+        if not ok:
             return "设精华失败，可能我没权限。"
         return "设成精华了。"
 
@@ -586,8 +589,8 @@ class GroupAdmin:
         mid = self._reply_message_id(event)
         if not mid:
             return "引用那条已设精华的消息再发。"
-        result = await self._call(event, "delete_essence_msg", message_id=mid)
-        if result is None:
+        ok = await self._call_ok(event, "delete_essence_msg", message_id=mid)
+        if not ok:
             return "取消失败。"
         return "精华取消了。"
 
@@ -611,10 +614,10 @@ class GroupAdmin:
             return "要删哪个文件？先发「群管 文件」看 id。"
         file_id = args[0]
         busid = int(args[1]) if len(args) > 1 and args[1].isdigit() else 0
-        result = await self._call(
+        ok = await self._call_ok(
             event, "delete_group_file", group_id=group_id, file_id=file_id, busid=busid
         )
-        if result is None:
+        if not ok:
             return "删不掉，检查 id 和 busid。"
         return "文件删了。"
 
@@ -625,8 +628,8 @@ class GroupAdmin:
         ok, _, why = await self._bot_can(event, group_id)
         if not ok:
             return why
-        result = await self._call(event, "set_group_name", group_id=group_id, group_name=name)
-        if result is None:
+        ok = await self._call_ok(event, "set_group_name", group_id=group_id, group_name=name)
+        if not ok:
             return "改不了群名，一般要群主。"
         return f"群名改成「{name}」了。"
 
